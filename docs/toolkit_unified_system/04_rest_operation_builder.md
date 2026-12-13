@@ -241,6 +241,10 @@ pub async fn list_users(
 .json_response_with_schema::<T>(openapi, StatusCode::OK, "Success")
 ```
 
+A handler without a payload uses `.no_content_response(StatusCode::NO_CONTENT, "Deleted")`
+(no body at all) or, when it returns `Json(())`, `.json_null_response(StatusCode::OK, "Done")`
+(the body is the literal `null`). `.json_response(..)` documents a free-form object.
+
 ### Error schemas
 
 ```rust

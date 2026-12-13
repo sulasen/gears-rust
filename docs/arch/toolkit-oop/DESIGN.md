@@ -872,7 +872,7 @@ the nil-tenant `SecurityContext` shim:
 |---------|----------|-------|--------|
 | account-management — *global* RG type registration | `domain/system_actor.rs` `for_gear_init` (nil tenant, workspace-wide) | Tenant `SecurityContext` with `subject_tenant_id = Uuid::nil()` | `PlatformSecurityContext` (non-tenant) |
 | account-management — *tenant-bound* system flows | `domain/system_actor.rs` `for_bootstrap` / `for_provisioning_reaper` / `for_retention_sweep` / `for_user_groups_cascade` (carry a real tenant id, incl. root) | `am.system` tenant `SecurityContext` | **Tenant plane** — real tenant `SecurityContext` via S2S client-credentials + normal AuthZ (NOT `PlatformSecurityContext`) |
-| resource-group hierarchy reads (PDP self-reference) | `ResourceGroupReadHierarchy` (`read_service.rs`) | `AccessScope::allow_all()`, "do NOT expose via REST" | `PlatformSecurityContext` (non-tenant infra read) |
+| resource-group hierarchy reads (PDP self-reference) | `PlatformResourceGroupReadApi` (`read_service.rs`) | Migrated: `PlatformSecurityContext`, `AccessScope::allow_all()`; REST routes under `/resource-group/v1/platform` are platform-authenticated (#6284) | `PlatformSecurityContext` (non-tenant infra read) |
 
 Note the split: per the tenant-scoped-vs-non-tenant criterion above, only `for_gear_init` is a genuine platform-plane
 operation. The tenant-bound `am.system` factories are tenant-scoped (a specific tenant, including the platform root) and

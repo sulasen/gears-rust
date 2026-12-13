@@ -144,6 +144,15 @@ impl ResourceGroupClient for FakeCascadeRgClient {
     async fn delete_group(&self, _ctx: &SecurityContext, _id: Uuid) -> Result<(), CanonicalError> {
         unreachable!("cascade hook only calls delete_group_cascade, not delete_group")
     }
+    async fn remove_resource_memberships(
+        &self,
+        _ctx: &SecurityContext,
+        _group_id: Uuid,
+        _type_family: &str,
+        _resource_id: &str,
+    ) -> Result<(), CanonicalError> {
+        unreachable!("cascade hook never removes memberships by type family")
+    }
     async fn create_group(
         &self,
         _ctx: &SecurityContext,

@@ -133,6 +133,22 @@ impl ResourceGroupClient for FakeRgClient {
     async fn delete_group(&self, _ctx: &SecurityContext, _id: Uuid) -> Result<(), CanonicalError> {
         unreachable!()
     }
+    async fn delete_group_cascade(
+        &self,
+        _ctx: &SecurityContext,
+        _id: Uuid,
+    ) -> Result<(), CanonicalError> {
+        unreachable!()
+    }
+    async fn remove_resource_memberships(
+        &self,
+        _ctx: &SecurityContext,
+        _group_id: Uuid,
+        _type_family: &str,
+        _resource_id: &str,
+    ) -> Result<(), CanonicalError> {
+        unreachable!()
+    }
     async fn get_group_descendants(
         &self,
         _ctx: &SecurityContext,

@@ -19,6 +19,11 @@
     clippy::missing_panics_doc,
     reason = "a test-support crate: every fallible helper returns `anyhow::Result` with context"
 )]
+#![allow(
+    unknown_lints,
+    de1301_no_print_macros,
+    reason = "a test-support crate: process start, exit and teardown lines go to the test runner's captured output"
+)]
 
 pub mod binary;
 pub mod failure;

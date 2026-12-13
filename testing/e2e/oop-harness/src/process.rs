@@ -410,9 +410,11 @@ mod tests {
     #[test]
     fn debug_of_options_hides_secrets() {
         let text = format!("{:?}", ProcessOptions::default().secrets(["hush"]));
+        // The messages do not print `text`: a failure here means it may hold the secret.
+        assert!(!text.contains("hush"), "Debug output shows a secret value");
         assert!(
-            !text.contains("hush") && text.contains("secrets: 1"),
-            "{text}"
+            text.contains("secrets: 1"),
+            "Debug output lacks the secret count"
         );
     }
 

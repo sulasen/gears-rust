@@ -1,0 +1,91 @@
+# oop-harness
+
+Shared multi-process test harness for out-of-process (OoP) gears (epic #6226, issue #6291).
+A Rust library, used as a `dev-dependency`; `publish = false`.
+
+It owns what is the same for every gear: choosing the executables under test, allocating
+loopback addresses, spawning and supervising child processes, capturing their logs, polling
+readiness with a bounded deadline, and declaring a topology of two or more executables. A gear keeps its own config, fixtures and assertions in a thin layer on top.
+
+The helpers never wait for a fixed time (they poll with a deadline). With `Readiness::LogEvent`
+and `Readiness::BoundHttp`, a child that exits before it is ready fails the start with its
+captured log instead of hanging it. `Readiness::Live`, the default, checks the child only once,
+right after the spawn, so it misses a later crash; a `Readiness::Custom` probe has to check the
+process itself (`Process::require_live`).
+
+Conventions the crate does not check: processes listen on loopback only, and their addresses
+come from `ports`. A gear's config builder is responsible for both; `Topology` starts what the
+config says. Only `Process::bound_http` (and so `Readiness::BoundHttp`) rejects an address
+other than `127.0.0.1`.
+
+## Modules
+
+| Module | Use |
+|---|---|
+| `binary` | `validated_env_path(var)` (absolute, existing, executable), `env_path(var, purpose)` (set only) |
+| `ports` | `ephemeral()` (`127.0.0.1:0`, the child reports its bound address), `free_loopback_addr()` |
+| `home` | `Home` (temp dir with one sub-directory per process), `write_config`, `read_config` |
+| `process` | `Process::spawn(cmd, log_dir, name, ProcessOptions)`, `clean_command(bin)`; `stop`, `terminate`, `finish`, `exited`, `require_live`, `require_owned`, `verify_identity`, `safe_log`, `log_events`, `find_event`, `bound_http`, `log_path`. Secrets (`Topology::secrets` for every node, `ProcessOptions::secrets` per node) make `safe_log`, and the accessors built on it, fail when one reaches a log. `log_path` gives the path of the raw, unscreened file: read the log through `safe_log` |
+| `poll` | `until(what, deadline, probe)`; the shared `STARTUP`, `CALL`, `REAP`, `RECHECK` bounds |
+| `readiness` | `http_client()`, `flight_control_admitted(core, client, token, &AdmissionChecks)`, `resolve_grpc_service` |
+| `topology` | `Topology`, `NodeSpec`, `Readiness`, `Running`: N processes, `after` ordering, config built from the endpoints earlier nodes published, `restart` (endpoints must be unchanged), `stop`, `logs`, `shutdown` |
+| `failure` | `catch_panics`, `render_logs`, `print_report`: print every process log when a scenario fails or panics |
+
+## Declaring a topology
+
+```rust
+let token = "per-run-platform-secret".to_owned(); // the platform-plane internal token
+let mut running = Topology::new()?
+    .secrets([token.as_str()]) // screened out of every node's log
+    .node(NodeSpec::new("host", binary::validated_env_path("E2E_FLIGHT_CONTROL_BINARY")?)
+        .config(move |_ctx, dir| Ok(host_config(dir, &token)))      // gear-specific
+        .args(["run"])
+        .ready(Readiness::custom(move |process, _ctx| Box::pin(async move {
+            let client = readiness::http_client()?;
+            let checks = AdmissionChecks { label: "host", registry_entities: &[], grpc_services: &[] };
+            let a = readiness::flight_control_admitted(process, &client, &token, &checks).await?;
+            Ok([("grpc".into(), a.grpc), ("gateway".into(), a.gateway.to_string())].into())
+        }))))
+    .node(NodeSpec::new("gear", binary::validated_env_path("E2E_BINARY")?)
+        .after(["host"])
+        .env_from("TOOLKIT_DIRECTORY_ENDPOINT", |ctx| Ok(ctx.endpoint("host", "grpc")?.to_owned()))
+        .config(|ctx, dir| Ok(gear_config(dir, ctx.endpoint("host", "gateway")?)))
+        .args(["run"])
+        .ready(Readiness::BoundHttp))
+    .start().await?;
+```
+
+(The compiled version of this shape is the `no_run` doctest in `src/topology.rs`.)
+
+`start` runs nodes in dependency order; a node that does not become ready within `STARTUP`
+fails the start with its log. `Readiness` is `Live`, `LogEvent(message)`, `BoundHttp`
+(publishes `http`) or `Custom`. The config file is written as `<node dir>/config.yaml` and
+passed as `--config <path>` before `args`; put `CONFIG_PLACEHOLDER` (`{config}`) in `args` to
+place the path elsewhere.
+
+## Scenario matrix
+
+Not provided yet. Issue #6291 part 2 adds a per-case design (one test per case) when the AuthZ
+plane needs it. Until then a gear writes one test per variant and builds the `Topology` with the
+variant's wiring (a remote provider adds a node, a transport picks the client config, an auth
+plane picks the node config).
+
+## Adding a gear (AuthZ plane, account-management, CredStore, OAGW)
+
+1. Add `oop-harness = { workspace = true }` to the gear's `[dev-dependencies]`.
+2. Select binaries with `binary::validated_env_path` (Make sets the variables; see
+   `test-event-broker-cutover*` in `gears-rust.mk`).
+3. Write the gear's config builders and fixtures in the gear's test tree.
+4. Build the `Topology` per scenario; assert; on failure print `running.logs()`.
+5. Wire a Make target and the `e2e.yml` job like the Event Broker ones.
+
+The Event Broker suite (`gears/system/event-broker/event-broker-server/tests/common/cutover.rs`)
+is the first user: it keeps the Core and broker config, the owner and unknown bearer fixtures,
+registry documents and EB assertions, and uses this crate for everything else. It drives the
+lower-level `Process` API because its tests start, stop and re-start the broker with differing
+arguments inside one test.
+
+## Tests
+
+`cargo nextest run -p oop-harness` runs unit tests with `/bin/sh` standing in for executables
+(unix only).

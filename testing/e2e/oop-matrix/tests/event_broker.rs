@@ -167,6 +167,7 @@ impl GearUnit for EventBroker {
             Credential::WrongPlatform => {
                 request.header(INTERNAL_TOKEN_HEADER, &fixture.wrong_platform_token)
             }
+            Credential::WrongBearer => request.bearer_auth(&fixture.wrong_bearer),
             Credential::OtherPlane => {
                 request.header(INTERNAL_TOKEN_HEADER, &fixture.platform_token)
             }

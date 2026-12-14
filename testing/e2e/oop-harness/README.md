@@ -75,18 +75,20 @@ Every 1.0 gear's out-of-process unit runs the same six scenarios against a Fligh
 |---|---|
 | `ready_and_resolvable` | `/readyz` reports ready; the directory resolves every entry of the unit to its advertised endpoint and lists an instance of each gear |
 | `consumer_call` | the test process, as a consumer in another process, builds the gear's own client on the directory-resolved endpoints and completes a contract round trip whose answer it checks (`GearUnit::round_trip`) |
-| `refuses_bad_credentials` | one fixed probe request (`GearUnit::probe`, same route or RPC and connection for every credential) is refused (`401` / `UNAUTHENTICATED`) with no credential, with only the other plane's valid credential, and with a platform token nobody accepts; the same request with the valid credential is served. Only the wrong-platform probe can be waived (`probes_wrong_platform`), for a tenant-only listener (Event Broker) |
+| `refuses_bad_credentials` | one fixed probe request (`GearUnit::probe`, same route or RPC and connection for every credential) is refused (`401` / `UNAUTHENTICATED`) with no credential, with only the other plane's valid credential, with a well-formed bearer the `AuthN` plugin does not know (`WrongBearer`; skipped only for a unit with no tenant plane, `has_tenant_plane`, cluster) and with a platform token nobody accepts (waivable with `probes_wrong_platform` for a tenant-only listener, Event Broker); the same request with the valid credential is served |
 | `recovers_from_gear_restart` | SIGKILL, then restart on the same address: a serving instance with an instance id not listed before the kill registers (the killed record outlives its process until its lease expires), and the consumer's existing client completes a round trip within `RECOVERY` |
 | `graceful_shutdown` | SIGTERM: clean exit within `SHUTDOWN` (gears set `oop_http.drain_timeout_secs: DRAIN_TIMEOUT_SECS`), then within `DEREGISTER` (3 s, under the 6 s `LEASE_TTL`, so lease expiry cannot pass it) no entry resolves and no instance is listed |
-| `survives_flight_control_restart` | Flight Control is killed and restarted on its pinned addresses; the directory comes back empty, the same gear process registers again (logs `REREGISTERED`) and its consumer's round trip succeeds |
+| `survives_flight_control_restart` | Flight Control is killed and restarted on its pinned addresses; the directory comes back empty, the same gear process registers again (logs `REREGISTERED`, absent before the restart) and its consumer's round trip succeeds |
 
 The topology is the `test-flight-control` executable built with its `event-broker` profile
 (`E2E_FLIGHT_CONTROL_BINARY`; directory lease shortened to `LEASE_TTL`), the unit's auxiliary
 processes and the gear. Credentials are per run; every log, including the logs of processes a
-restart replaced, is screened for them, and on failure every log is printed. A start that fails
+restart replaced, is screened for them on success and on failure (a leak is reported with the
+original error), and on failure every log is printed. A start that fails
 because a pinned port was taken meanwhile is retried once with fresh ports. Instances live in
 `testing/e2e/oop-matrix/tests/`, one file per unit, behind that crate's `process-tests`
-feature; `make test-oop-matrix` builds the executables and runs them one scenario at a time (CI:
+feature; `make test-oop-matrix` runs this crate's unit tests, builds the executables and runs
+the instances one scenario at a time (CI:
 the `e2e-event-broker-process` job in `.github/workflows/e2e.yml`).
 
 | Unit | File | Executable | Round trip | Probe |
@@ -114,8 +116,10 @@ the `e2e-event-broker-process` job in `.github/workflows/e2e.yml`).
      `Outcome::from_http` or `Outcome::from_grpc`).
    - Optional hooks: `auxiliary` (more processes, for example an upstream mock), `secrets`
      (values beyond the fixture tokens that no log may carry), `host_overrides` (a JSON merge
-     patch on the Flight Control config), `probes_wrong_platform` (return `false` only for a
-     tenant-only listener, and say why).
+     patch on the Flight Control config; `check_overrides` rejects a patch that touches the
+     directory lease or takes static-authn-plugin out of `static_tokens` mode),
+     `probes_wrong_platform` (return `false` only for a tenant-only listener, and say why),
+     `has_tenant_plane` (return `false` only for a platform-only unit).
 3. End the file with `oop_harness::oop_matrix!(MyGear::new()?);`.
 4. Build the executable in `test-oop-matrix` (`gears-rust.mk`), pass its path in a
    `E2E_<GEAR>_BINARY` variable and add `--test <gear>`.

@@ -104,6 +104,11 @@ impl GearUnit for Cluster {
         })
     }
 
+    /// Every cluster method is platform-plane: no route takes a bearer.
+    fn has_tenant_plane(&self) -> bool {
+        false
+    }
+
     async fn round_trip(&self, _fixture: &Fixture, consumer: &Consumer) -> Result<()> {
         round_trip(&consumer.client).await
     }
@@ -122,6 +127,9 @@ impl GearUnit for Cluster {
             Credential::Missing => None,
             Credential::WrongPlatform => {
                 Some((INTERNAL_TOKEN_HEADER, fixture.wrong_platform_token.clone()))
+            }
+            Credential::WrongBearer => {
+                Some(("authorization", format!("Bearer {}", fixture.wrong_bearer)))
             }
             Credential::OtherPlane => {
                 Some(("authorization", format!("Bearer {}", fixture.owner_token)))

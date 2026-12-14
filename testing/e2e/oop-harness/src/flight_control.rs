@@ -14,7 +14,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -183,11 +183,48 @@ pub fn merge_patch(target: &mut Value, patch: &Value) {
     }
 }
 
+/// Rejects a unit's patch ([`merge_patch`]) that would weaken what the matrix
+/// relies on: it must not touch the directory lease (the deregistration
+/// bound is chosen against `lease_ttl`), and the static `AuthN` plugin must
+/// stay in `static_tokens` mode (never accept every bearer).
+pub fn check_overrides(overrides: &Value, lease_ttl: &str) -> Result<()> {
+    ensure!(
+        overrides
+            .pointer("/gears/service-discovery/config/lease")
+            .is_none(),
+        "a unit may not patch the directory lease (gears.service-discovery.config.lease)"
+    );
+    let any = crate::ports::ephemeral();
+    let mut patched = config(
+        Path::new("/"),
+        &Value::Null,
+        Listeners {
+            grpc: any,
+            gateway: any,
+        },
+        "",
+        Some(lease_ttl),
+    );
+    merge_patch(&mut patched, overrides);
+    let authn = &patched["gears"]["static-authn-plugin"]["config"];
+    ensure!(
+        authn["mode"] == "static_tokens",
+        "a unit may not switch static-authn-plugin out of static_tokens mode: {}",
+        authn["mode"]
+    );
+    ensure!(
+        patched.pointer("/gears/service-discovery/config/lease")
+            == Some(&json!({"ttl": lease_ttl, "grace": lease_ttl})),
+        "the directory lease changed under the patch"
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::merge_patch;
+    use super::{check_overrides, merge_patch};
 
     #[test]
     fn merge_patch_merges_replaces_and_removes() {
@@ -202,5 +239,20 @@ mod tests {
         );
         merge_patch(&mut config, &serde_json::Value::Null);
         assert!(config["gears"]["a"].is_object());
+    }
+
+    #[test]
+    fn check_overrides_rejects_lease_and_accept_all_patches() {
+        check_overrides(&serde_json::Value::Null, "6s").unwrap();
+        check_overrides(&json!({"gears": {"eb-test-policy": null}}), "6s").unwrap();
+        let lease = json!({"gears": {"service-discovery": {"config": {"lease": {"ttl": "1h"}}}}});
+        assert!(check_overrides(&lease, "6s").is_err());
+        let removed = json!({"gears": {"service-discovery": {"config": {"lease": null}}}});
+        assert!(check_overrides(&removed, "6s").is_err());
+        let accept_all =
+            json!({"gears": {"static-authn-plugin": {"config": {"mode": "accept_all"}}}});
+        assert!(check_overrides(&accept_all, "6s").is_err());
+        let dropped = json!({"gears": {"static-authn-plugin": null}});
+        assert!(check_overrides(&dropped, "6s").is_err());
     }
 }

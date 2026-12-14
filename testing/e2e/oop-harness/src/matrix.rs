@@ -62,10 +62,12 @@ pub enum Scenario {
     /// resolved, completes a contract round trip whose answer it checks.
     ConsumerCall,
     /// The probe request without a credential, with only the valid
-    /// credential of the other plane, and (unless waived, see
-    /// [`GearUnit::probes_wrong_platform`]) with a platform token nobody
-    /// accepts is refused (`401` / `UNAUTHENTICATED`), while the same request
-    /// with the valid credential is served.
+    /// credential of the other plane, with a bearer Flight Control does not
+    /// accept (unless the unit has no tenant plane, see
+    /// [`GearUnit::has_tenant_plane`]) and with a platform token nobody
+    /// accepts (unless waived, see [`GearUnit::probes_wrong_platform`]) is
+    /// refused (`401` / `UNAUTHENTICATED`), while the same request with the
+    /// valid credential is served.
     RefusesBadCredentials,
     /// The gear is killed and started again: a new instance registers, the
     /// consumer's existing client completes a round trip again within
@@ -106,6 +108,9 @@ pub enum Credential {
     /// A platform-plane token the topology does not accept
     /// ([`Fixture::wrong_platform_token`]), and nothing else.
     WrongPlatform,
+    /// A well-formed bearer the `AuthN` plugin does not know
+    /// ([`Fixture::wrong_bearer`]), and nothing else.
+    WrongBearer,
     /// Only the valid credential of the other plane: the platform token on a
     /// tenant-plane call, the tenant bearer on a platform-plane call.
     OtherPlane,
@@ -174,6 +179,8 @@ pub struct Fixture {
     pub owner_token: String,
     /// A platform-plane token nobody accepts.
     pub wrong_platform_token: String,
+    /// A tenant bearer nobody accepts.
+    pub wrong_bearer: String,
 }
 
 // Hand-written so a token can never reach a `{:?}` print.
@@ -189,6 +196,7 @@ impl Fixture {
             platform_token: uuid::Uuid::new_v4().to_string(),
             owner_token: uuid::Uuid::new_v4().to_string(),
             wrong_platform_token: uuid::Uuid::new_v4().to_string(),
+            wrong_bearer: uuid::Uuid::new_v4().to_string(),
         }
     }
 
@@ -269,6 +277,14 @@ pub trait GearUnit {
         true
     }
 
+    /// Whether the probe request is tenant-plane, so
+    /// [`Scenario::RefusesBadCredentials`] also sends
+    /// [`Credential::WrongBearer`]. Return `false` only for a unit with no
+    /// tenant-plane route (cluster).
+    fn has_tenant_plane(&self) -> bool {
+        true
+    }
+
     /// Builds the consumer's client on the resolved endpoints (one per entry).
     async fn consumer(&self, fixture: &Fixture, endpoints: &[String]) -> Result<Self::Consumer>;
 
@@ -307,6 +323,8 @@ pub async fn run<G: GearUnit>(build: impl Fn() -> Result<G>, scenario: Scenario)
     let mut unit = build()?;
     let mut running = match start(&unit, &fixture).await {
         Err(error) if format!("{error:#}").contains(ADDRESS_IN_USE) => {
+            // The failed start's logs (withheld where a credential leaked).
+            print_report(&mut std::io::stderr(), &format!("{error:#}"));
             println!(
                 "{}: a pinned port was taken before the child bound it; retrying once with fresh ports",
                 scenario.name()
@@ -338,10 +356,21 @@ pub async fn run<G: GearUnit>(build: impl Fn() -> Result<G>, scenario: Scenario)
         }
         Ok(Err(error)) => {
             print_report(&mut std::io::stderr(), &running.logs());
-            Err(error.context(format!("scenario {} failed", scenario.name())))
+            let error = error.context(format!("scenario {} failed", scenario.name()));
+            // A leak is reported with the failure, not instead of it.
+            match running.screen_logs() {
+                Ok(()) => Err(error),
+                Err(leak) => Err(error.context(format!("and a credential leaked: {leak:#}"))),
+            }
         }
         Err(payload) => {
             print_report(&mut std::io::stderr(), &running.logs());
+            if let Err(leak) = running.screen_logs() {
+                print_report(
+                    &mut std::io::stderr(),
+                    &format!("and a credential leaked: {leak:#}"),
+                );
+            }
             std::panic::resume_unwind(payload)
         }
     }
@@ -354,6 +383,8 @@ async fn start<G: GearUnit>(unit: &G, fixture: &Fixture) -> Result<Running> {
         !unit.entries().is_empty(),
         "a unit lists no directory entry"
     );
+    let overrides = unit.host_overrides();
+    flight_control::check_overrides(&overrides, LEASE_TTL)?;
     let base = unit.readyz_base();
     let gear = unit
         .node(fixture)?
@@ -373,6 +404,7 @@ async fn start<G: GearUnit>(unit: &G, fixture: &Fixture) -> Result<Running> {
             fixture.platform_token.as_str(),
             fixture.owner_token.as_str(),
             fixture.wrong_platform_token.as_str(),
+            fixture.wrong_bearer.as_str(),
         ])
         .secrets(unit.secrets())
         .node(flight_control::node(
@@ -381,7 +413,7 @@ async fn start<G: GearUnit>(unit: &G, fixture: &Fixture) -> Result<Running> {
             &fixture.owner_token,
             listeners,
             Some(LEASE_TTL),
-            unit.host_overrides(),
+            overrides,
         ));
     for node in unit.auxiliary(fixture)? {
         topology = topology.node(node);
@@ -576,6 +608,9 @@ async fn refuses_bad_credentials<G: GearUnit>(
     if unit.probes_wrong_platform() {
         refused.push(Credential::WrongPlatform);
     }
+    if unit.has_tenant_plane() {
+        refused.push(Credential::WrongBearer);
+    }
     for credential in refused {
         let outcome = unit.probe(fixture, &consumer, credential).await?;
         ensure!(
@@ -692,6 +727,10 @@ async fn survives_flight_control_restart<G: GearUnit>(
     let consumer = resolved_consumer(unit, fixture, running).await?;
     until_round_trip(unit, fixture, &consumer).await?;
     let gear = running.process(GEAR)?.pid();
+    ensure!(
+        running.process(GEAR)?.find_event(REREGISTERED)?.is_none(),
+        "the gear logged a re-registration before Flight Control restarted"
+    );
     running.restart(FLIGHT_CONTROL).await.map_err(port_hint)?;
     // The restarted directory starts empty (service-discovery keeps no state),
     // so resolving the gear again proves it registered again.

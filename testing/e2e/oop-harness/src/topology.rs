@@ -359,7 +359,17 @@ impl Topology {
             };
             running.order.push(name.clone());
             running.specs.insert(name.clone(), (spec, config));
-            running.launch(&name, &name).await?;
+            if let Err(error) = running.launch(&name, &name).await {
+                // The nodes started before the failing one, for the report.
+                let earlier = running.logs();
+                return Err(if earlier.is_empty() {
+                    error
+                } else {
+                    error.context(format!(
+                        "logs of the nodes started before {name}:\n{earlier}"
+                    ))
+                });
+            }
         }
         Ok(running)
     }

@@ -5,12 +5,13 @@
 //! `PlatformSecurityContext`. A consumer writes and reads a cache entry through
 //! cluster-sdk's `RemoteClusterClient` (the client a deployed consumer gets)
 //! with the platform token, at the gRPC endpoint the directory resolved. The
-//! refusal probes call the generated `ClusterProfileApi` stub directly, so the
-//! credential each one carries is exactly the one under test.
+//! credential probes, the valid one included, call the generated
+//! `ClusterProfileApi` stub on one channel, so each carries exactly the
+//! credential under test and the valid probe is the positive control.
 
 use std::net::SocketAddr;
 
-use anyhow::Result;
+use anyhow::{Result, bail, ensure};
 use cluster_sdk::cache::{PutRequest, Ttl};
 use cluster_sdk::grpc::stubs::profile::{
     DescribeProfilesRequest, cluster_profile_api_client::ClusterProfileApiClient,
@@ -18,7 +19,7 @@ use cluster_sdk::grpc::stubs::profile::{
 use cluster_sdk::{ClusterClient as _, RemoteClusterClient};
 use oop_harness::directory::INTERNAL_TOKEN_HEADER;
 use oop_harness::matrix::{
-    Credential, DRAIN_TIMEOUT_SECS, Fixture, GEAR, GearUnit, Locator, Outcome,
+    Credential, DRAIN_TIMEOUT_SECS, Entry, Fixture, GEAR, GearUnit, Locator, Outcome,
 };
 use oop_harness::{NodeSpec, binary, ports};
 use serde_json::json;
@@ -79,39 +80,45 @@ impl GearUnit for Cluster {
         format!("http://{}", self.http)
     }
 
-    fn gear_name(&self) -> &'static str {
-        "cluster"
+    fn entries(&self) -> Vec<Entry> {
+        vec![Entry {
+            gear_name: "cluster".to_owned(),
+            locator: Locator::Grpc {
+                service: SERVICE.to_owned(),
+            },
+            advertised: format!("http://{}", self.grpc),
+        }]
     }
 
-    fn locator(&self) -> Locator {
-        Locator::Grpc {
-            service: SERVICE.to_owned(),
-        }
-    }
-
-    fn advertised(&self) -> String {
-        format!("http://{}", self.grpc)
-    }
-
-    async fn consumer(&self, fixture: &Fixture, endpoint: &str) -> Result<Consumer> {
+    async fn consumer(&self, fixture: &Fixture, endpoints: &[String]) -> Result<Consumer> {
+        let [endpoint] = endpoints else {
+            bail!("expected one resolved endpoint, got {endpoints:?}");
+        };
         let token = InternalTokenProvider::from_token(fixture.platform_token.clone().into());
         Ok(Consumer {
             client: RemoteClusterClient::connect_lazy(endpoint, Some(&token))?,
-            channel: tonic::transport::Endpoint::from_shared(endpoint.to_owned())?
+            channel: tonic::transport::Endpoint::from_shared(endpoint.clone())?
                 .connect_timeout(oop_harness::poll::CALL)
                 .timeout(oop_harness::poll::CALL)
                 .connect_lazy(),
         })
     }
 
-    async fn call(
+    async fn round_trip(&self, _fixture: &Fixture, consumer: &Consumer) -> Result<()> {
+        round_trip(&consumer.client).await
+    }
+
+    /// `ClusterProfileApi/DescribeProfiles` for the configured profile on one
+    /// channel, with exactly the credential under test; the valid answer must
+    /// describe that profile.
+    async fn probe(
         &self,
         fixture: &Fixture,
         consumer: &Consumer,
         credential: Credential,
     ) -> Result<Outcome> {
-        let token = match credential {
-            Credential::Valid => return Ok(round_trip(&consumer.client).await),
+        let header = match credential {
+            Credential::Valid => Some((INTERNAL_TOKEN_HEADER, fixture.platform_token.clone())),
             Credential::Missing => None,
             Credential::WrongPlatform => {
                 Some((INTERNAL_TOKEN_HEADER, fixture.wrong_platform_token.clone()))
@@ -123,38 +130,42 @@ impl GearUnit for Cluster {
         let mut request = tonic::Request::new(DescribeProfilesRequest {
             profiles: vec![PROFILE.to_owned()],
         });
-        if let Some((header, value)) = token {
-            request.metadata_mut().insert(header, value.parse()?);
+        if let Some((name, value)) = header {
+            request.metadata_mut().insert(name, value.parse()?);
         }
         let answer = ClusterProfileApiClient::new(consumer.channel.clone())
             .describe_profiles(request)
             .await;
+        if let Ok(response) = &answer {
+            let names: Vec<_> = response
+                .get_ref()
+                .profiles
+                .iter()
+                .map(|profile| profile.name.as_str())
+                .collect();
+            ensure!(names == [PROFILE], "DescribeProfiles answered {names:?}");
+        }
         Ok(Outcome::from_grpc(&answer))
     }
 }
 
 /// Writes a fresh value and reads it back through the remote client.
-async fn round_trip(client: &RemoteClusterClient) -> Outcome {
-    let attempt = async {
-        let cache = client.cache_backend(PROFILE)?;
-        let value = uuid::Uuid::new_v4().to_string();
-        cache
-            .put(PutRequest {
-                key: KEY,
-                value: value.as_bytes(),
-                ttl: Ttl::Indefinite,
-            })
-            .await?;
-        let read = cache.get(KEY).await?;
-        Ok::<_, cluster_sdk::ClusterError>(
-            read.map(|entry| entry.value) == Some(value.into_bytes()),
-        )
-    };
-    match attempt.await {
-        Ok(true) => Outcome::Accepted,
-        Ok(false) => Outcome::Failed("the cache did not return the value just written".to_owned()),
-        Err(error) => Outcome::Failed(error.to_string()),
-    }
+async fn round_trip(client: &RemoteClusterClient) -> Result<()> {
+    let cache = client.cache_backend(PROFILE)?;
+    let value = uuid::Uuid::new_v4().to_string();
+    cache
+        .put(PutRequest {
+            key: KEY,
+            value: value.as_bytes(),
+            ttl: Ttl::Indefinite,
+        })
+        .await?;
+    let read = cache.get(KEY).await?.map(|entry| entry.value);
+    ensure!(
+        read.as_deref() == Some(value.as_bytes()),
+        "the cache returned {read:?}, not the value just written"
+    );
+    Ok(())
 }
 
 oop_harness::oop_matrix!(Cluster::new()?);

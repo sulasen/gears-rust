@@ -333,6 +333,7 @@ impl Topology {
         let mut running = Running {
             ctx: Context::default(),
             procs: BTreeMap::new(),
+            retired: Vec::new(),
             restarts: BTreeMap::new(),
             specs: BTreeMap::new(),
             order: Vec::new(),
@@ -426,6 +427,9 @@ fn start_order(nodes: &[NodeSpec]) -> Result<Vec<String>> {
 pub struct Running {
     ctx: Context,
     procs: BTreeMap<String, Process>,
+    // Processes replaced by `restart`, kept so their logs stay in the report
+    // and in the secret screening.
+    retired: Vec<(String, Process)>,
     restarts: BTreeMap<String, u32>,
     specs: BTreeMap<String, (NodeSpec, Option<PathBuf>)>,
     order: Vec<String>,
@@ -522,7 +526,14 @@ impl Running {
         let count = self.restarts.entry(node.to_owned()).or_default();
         *count += 1;
         let log_name = format!("{node}-{count}");
-        self.procs.remove(node);
+        if let Some(old) = self.procs.remove(node) {
+            let label = if *count == 1 {
+                node.to_owned()
+            } else {
+                format!("{node}-{}", *count - 1)
+            };
+            self.retired.push((label, old));
+        }
         // Cleared first so a failed relaunch leaves no stale endpoints behind.
         let before = self.ctx.endpoints.remove(node);
         self.launch(node, &log_name).await?;
@@ -534,14 +545,48 @@ impl Running {
         Ok(())
     }
 
-    /// Every node's log, in start order, as one failure report.
+    /// Every node's log as one failure report: the processes `restart`
+    /// replaced first (oldest first, labelled `<node>` then `<node>-<n>`),
+    /// then the current ones in start order.
     #[must_use]
     pub fn logs(&self) -> String {
-        render_logs(self.order.iter().filter_map(|name| {
-            self.procs
-                .get(name)
-                .map(|process| (name.as_str(), process.safe_log()))
-        }))
+        let current = self.order.iter().filter_map(|name| {
+            self.procs.get(name).map(|process| {
+                let label = match self.restarts.get(name) {
+                    Some(count) => format!("{name}-{count}"),
+                    None => name.clone(),
+                };
+                (label, process)
+            })
+        });
+        let all: Vec<(String, &Process)> = self
+            .retired
+            .iter()
+            .map(|(label, process)| (label.clone(), process))
+            .chain(current)
+            .collect();
+        render_logs(
+            all.iter()
+                .map(|(label, process)| (label.as_str(), process.safe_log())),
+        )
+    }
+
+    /// Fails when any process of the topology, a replaced one included, wrote
+    /// a registered secret to its log.
+    pub fn screen_logs(&self) -> Result<()> {
+        for (label, process) in self
+            .retired
+            .iter()
+            .map(|(label, process)| (label.as_str(), process))
+            .chain(
+                self.procs
+                    .iter()
+                    .map(|(name, process)| (name.as_str(), process)),
+            )
+        {
+            process.safe_log().with_context(|| format!("{label} log"))?;
+        }
+        Ok(())
     }
 
     /// Stops every node in reverse start order.
@@ -599,7 +644,10 @@ mod tests {
         let before = running.process("gear").unwrap().pid();
         running.restart("gear").await.unwrap();
         assert_ne!(running.process("gear").unwrap().pid(), before);
-        assert!(running.logs().contains("gear log:"));
+        let report = running.logs();
+        assert!(report.contains("gear log:"), "{report}");
+        assert!(report.contains("gear-1 log:"), "{report}");
+        running.screen_logs().unwrap();
         running.shutdown().unwrap();
     }
 
@@ -624,6 +672,42 @@ mod tests {
             .start()
             .await
             .unwrap();
+        running.shutdown().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_secret_in_a_replaced_process_log_fails_the_screening() {
+        // Only the first run prints the secret: the marker file in the node's
+        // directory exists after it.
+        let script = r#"m="$(dirname "$1")/seen"; if [ ! -e "$m" ]; then touch "$m"; echo hush-marker; fi; echo up; while :; do sleep 0.1; done"#;
+        let mut running = Topology::new()
+            .unwrap()
+            .secrets(["hush-marker"])
+            .node(
+                NodeSpec::new("gear", "/bin/sh")
+                    .args(["-c", script, "sh", "{config}"])
+                    .config(|_, _| Ok(json!({})))
+                    // Reads the raw log: the screened accessors refuse it.
+                    .ready(Readiness::custom(|process, _| {
+                        Box::pin(async move {
+                            let log = process.log_path().to_path_buf();
+                            crate::poll::until("up", crate::poll::STARTUP, || {
+                                let up = std::fs::read_to_string(&log)
+                                    .is_ok_and(|text| text.contains("up"));
+                                std::future::ready(Ok(up.then_some(())))
+                            })
+                            .await?;
+                            Ok(super::Endpoints::new())
+                        })
+                    })),
+            )
+            .start()
+            .await
+            .unwrap();
+        running.restart("gear").await.unwrap();
+        let error = running.screen_logs().unwrap_err();
+        assert_eq!(error.to_string(), "gear log", "{error:#}");
+        assert!(running.logs().contains("gear log withheld"));
         running.shutdown().unwrap();
     }
 

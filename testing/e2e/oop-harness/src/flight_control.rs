@@ -113,7 +113,9 @@ pub fn config(
 /// [`crate::Running::restart`] brings it back on the same addresses.
 ///
 /// It publishes `grpc` (`http://<grpc-hub>`, the directory endpoint) and
-/// `gateway` (the REST host base URL) once [`ADMISSION`] holds.
+/// `gateway` (the REST host base URL) once [`ADMISSION`] holds. `overrides` is
+/// a JSON merge patch applied to [`config`] (see [`merge_patch`]); pass
+/// `Value::Null` for none.
 #[must_use]
 pub fn node(
     binary: PathBuf,
@@ -121,13 +123,18 @@ pub fn node(
     owner_token: &str,
     listeners: Listeners,
     lease_ttl: Option<&str>,
+    overrides: Value,
 ) -> NodeSpec {
     let auth = platform_auth(platform_token);
     let owner = owner_token.to_owned();
     let lease = lease_ttl.map(str::to_owned);
     let token = platform_token.to_owned();
     NodeSpec::new(NODE, binary)
-        .config(move |_ctx, dir| Ok(config(dir, &auth, listeners, &owner, lease.as_deref())))
+        .config(move |_ctx, dir| {
+            let mut config = config(dir, &auth, listeners, &owner, lease.as_deref());
+            merge_patch(&mut config, &overrides);
+            Ok(config)
+        })
         .args(["run"])
         .ready(Readiness::custom(move |process, _ctx| {
             let token = token.clone();
@@ -151,4 +158,49 @@ pub fn pinned_listeners() -> Result<Listeners> {
         grpc: crate::ports::free_loopback_addr()?,
         gateway: crate::ports::free_loopback_addr()?,
     })
+}
+
+/// Applies a JSON merge patch (RFC 7396) to `target`: objects merge
+/// recursively, `null` removes a key, anything else replaces.
+pub fn merge_patch(target: &mut Value, patch: &Value) {
+    let Value::Object(patch) = patch else {
+        if !patch.is_null() {
+            patch.clone_into(target);
+        }
+        return;
+    };
+    if !target.is_object() {
+        *target = Value::Object(serde_json::Map::new());
+    }
+    if let Value::Object(target) = target {
+        for (key, value) in patch {
+            if value.is_null() {
+                target.remove(key);
+            } else {
+                merge_patch(target.entry(key.clone()).or_insert(Value::Null), value);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::merge_patch;
+
+    #[test]
+    fn merge_patch_merges_replaces_and_removes() {
+        let mut config = json!({"gears": {"a": {"config": {"x": 1, "y": 2}}, "b": {}}});
+        merge_patch(
+            &mut config,
+            &json!({"gears": {"a": {"config": {"y": 3, "z": 4}}, "b": null, "c": {"k": true}}}),
+        );
+        assert_eq!(
+            config,
+            json!({"gears": {"a": {"config": {"x": 1, "y": 3, "z": 4}}, "c": {"k": true}}})
+        );
+        merge_patch(&mut config, &serde_json::Value::Null);
+        assert!(config["gears"]["a"].is_object());
+    }
 }

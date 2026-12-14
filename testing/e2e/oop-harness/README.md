@@ -29,9 +29,9 @@ other than `127.0.0.1`.
 | `poll` | `until(what, deadline, probe)`; the shared `STARTUP`, `CALL`, `REAP`, `RECHECK` bounds |
 | `readiness` | `http_client()`, `readyz(client, base)`, `until_ready(process, base)`, `flight_control_admitted(core, client, token, &AdmissionChecks)`, `resolve_grpc_service` (asserts the host resolves to itself) |
 | `directory` | `resolve_rest`, `resolve_grpc` (return what the directory answered, `None` for `NOT_FOUND`), `instances`; all with the platform token |
-| `flight_control` | The `test-flight-control --features event-broker` host: `config`, `node` (pinned listeners, admission readiness, publishes `grpc` and `gateway`), `platform_auth`, `ADMISSION`, the tenant fixture identity |
-| `matrix` | The per-gear scenario matrix: `GearUnit`, `Scenario`, `Credential`, `Outcome`, `run`, and the `oop_matrix!` macro |
-| `topology` | `Topology`, `NodeSpec`, `Readiness`, `Running`: N processes, `after` ordering, config built from the endpoints earlier nodes published, `restart` (endpoints must be unchanged), `stop`, `logs`, `shutdown` |
+| `flight_control` | The `test-flight-control --features event-broker` host: `config`, `node` (pinned listeners, admission readiness, publishes `grpc` and `gateway`, optional merge-patch overrides), `merge_patch`, `platform_auth`, `ADMISSION`, the tenant fixture identity |
+| `matrix` | The per-gear scenario matrix: `GearUnit`, `Entry`, `Scenario`, `Credential`, `Outcome`, `run`, and the `oop_matrix!` macro |
+| `topology` | `Topology`, `NodeSpec`, `Readiness`, `Running`: N processes, `after` ordering, config built from the endpoints earlier nodes published, `restart` (endpoints must be unchanged; the replaced process's log is kept), `stop`, `logs` (replaced processes included), `screen_logs`, `shutdown` |
 | `failure` | `catch_panics`, `render_logs`, `print_report`: print every process log when a scenario fails or panics |
 
 ## Declaring a topology
@@ -73,24 +73,26 @@ Every 1.0 gear's out-of-process unit runs the same six scenarios against a Fligh
 
 | Scenario | Asserts |
 |---|---|
-| `ready_and_resolvable` | `/readyz` reports ready; the directory resolves the gear to its advertised endpoint and lists an instance |
-| `consumer_call` | the test process, as a consumer in another process, calls the gear's contract through the gear's own client at the resolved endpoint and is served |
-| `refuses_bad_credentials` | no credential, a platform token nobody accepts, and the valid credential of the other plane are each refused (`401` / `UNAUTHENTICATED`); a valid call still succeeds. A unit whose listener has no platform-plane route drops the wrong-platform probe (`GearUnit::refusals`; Event Broker does) |
-| `recovers_from_gear_restart` | SIGKILL, then restart on the same address: the consumer's existing client is served again within `RECOVERY`, readiness and the directory entry return |
-| `graceful_shutdown` | SIGTERM: clean exit within `SHUTDOWN` (gears set `oop_http.drain_timeout_secs: DRAIN_TIMEOUT_SECS`), then the gear no longer resolves and is not listed |
-| `survives_flight_control_restart` | Flight Control is killed and restarted on its pinned addresses; the directory comes back empty, the same gear process registers again (logs `REREGISTERED`) and keeps serving |
+| `ready_and_resolvable` | `/readyz` reports ready; the directory resolves every entry of the unit to its advertised endpoint and lists an instance of each gear |
+| `consumer_call` | the test process, as a consumer in another process, builds the gear's own client on the directory-resolved endpoints and completes a contract round trip whose answer it checks (`GearUnit::round_trip`) |
+| `refuses_bad_credentials` | one fixed probe request (`GearUnit::probe`, same route or RPC and connection for every credential) is refused (`401` / `UNAUTHENTICATED`) with no credential, with only the other plane's valid credential, and with a platform token nobody accepts; the same request with the valid credential is served. Only the wrong-platform probe can be waived (`probes_wrong_platform`), for a tenant-only listener (Event Broker) |
+| `recovers_from_gear_restart` | SIGKILL, then restart on the same address: a serving instance with an instance id not listed before the kill registers (the killed record outlives its process until its lease expires), and the consumer's existing client completes a round trip within `RECOVERY` |
+| `graceful_shutdown` | SIGTERM: clean exit within `SHUTDOWN` (gears set `oop_http.drain_timeout_secs: DRAIN_TIMEOUT_SECS`), then within `DEREGISTER` (3 s, under the 6 s `LEASE_TTL`, so lease expiry cannot pass it) no entry resolves and no instance is listed |
+| `survives_flight_control_restart` | Flight Control is killed and restarted on its pinned addresses; the directory comes back empty, the same gear process registers again (logs `REREGISTERED`) and its consumer's round trip succeeds |
 
-The topology is two processes: the `test-flight-control` executable built with its
-`event-broker` profile (`E2E_FLIGHT_CONTROL_BINARY`; directory lease shortened to `LEASE_TTL`)
-and the gear. Credentials are per run and screened out of every log. On failure every process
-log is printed. Instances live in `testing/e2e/oop-matrix/tests/`, one file per unit, behind
-that crate's `process-tests` feature; `make test-oop-matrix` builds the executables and runs
-them (CI: the `e2e-event-broker-process` job in `.github/workflows/e2e.yml`).
+The topology is the `test-flight-control` executable built with its `event-broker` profile
+(`E2E_FLIGHT_CONTROL_BINARY`; directory lease shortened to `LEASE_TTL`), the unit's auxiliary
+processes and the gear. Credentials are per run; every log, including the logs of processes a
+restart replaced, is screened for them, and on failure every log is printed. A start that fails
+because a pinned port was taken meanwhile is retried once with fresh ports. Instances live in
+`testing/e2e/oop-matrix/tests/`, one file per unit, behind that crate's `process-tests`
+feature; `make test-oop-matrix` builds the executables and runs them one scenario at a time (CI:
+the `e2e-event-broker-process` job in `.github/workflows/e2e.yml`).
 
-| Unit | File | Executable | Plane of the consumer call |
-|---|---|---|---|
-| Event Broker | `tests/event_broker.rs` | `cf-gears-event-broker-server --e2e-flight-control` (`E2E_EVENT_BROKER_BINARY`) | tenant: `RestBroker::list_consumer_groups` with the fixture bearer |
-| Cluster | `tests/cluster.rs` | `cluster-oop` (`E2E_CLUSTER_BINARY`) | platform: `RemoteClusterClient` cache put and get with the platform token |
+| Unit | File | Executable | Round trip | Probe |
+|---|---|---|---|---|
+| Event Broker | `tests/event_broker.rs` | `cf-gears-event-broker-server --e2e-flight-control` (`E2E_EVENT_BROKER_BINARY`) | tenant plane: `RestBroker` creates a consumer group and reads it back | `GET /event-broker/v1/consumer-groups` |
+| Cluster | `tests/cluster.rs` | `cluster-oop` (`E2E_CLUSTER_BINARY`) | platform plane: `RemoteClusterClient` cache put, then get and compare | `ClusterProfileApi/DescribeProfiles` |
 
 ### Adding a gear to the matrix
 
@@ -99,25 +101,39 @@ them (CI: the `e2e-event-broker-process` job in `.github/workflows/e2e.yml`).
    dev-dependency).
 2. Implement `matrix::GearUnit` for a struct that pins its listeners in its constructor
    (`ports::free_loopback_addr`):
-   - `node`: a `NodeSpec` named `matrix::GEAR` with the gear's config (`oop_http.listen_addr`,
+   - `node`: the gear process with its config (`oop_http.listen_addr`,
      `allow_loopback_advertise`, `internal_auth: fixture.platform_auth()`,
      `drain_timeout_secs: DRAIN_TIMEOUT_SECS`, clients pointed at
-     `ctx.endpoint(flight_control::NODE, "gateway")`). The matrix adds the ordering,
-     `TOOLKIT_DIRECTORY_ENDPOINT` and the `/readyz` readiness.
-   - `readyz_base`, `gear_name`, `locator` (`Rest { gear }` or `Grpc { service }`) and
-     `advertised` (what the directory must resolve to); override `refusals` only to drop a
-     probe that cannot reach the check it names, and say why.
-   - `consumer` (the gear's client, built once and reused across restarts) and `call`, which
-     carries the requested `Credential` and classifies the answer with `Outcome::from_http` or
-     `Outcome::from_grpc`.
+     `ctx.endpoint(flight_control::NODE, "gateway")`). The matrix names it `matrix::GEAR` and adds
+     the ordering after Flight Control, `TOOLKIT_DIRECTORY_ENDPOINT` and the `/readyz` readiness.
+   - `readyz_base` and `entries`: one `Entry { gear_name, locator, advertised }` per gear the
+     process registers (`Locator::Rest { gear }` or `Locator::Grpc { service }`).
+   - `consumer` (the gear's client on the resolved endpoints, built once and reused across
+     restarts), `round_trip` (a contract call that writes or reads state and checks the answer)
+     and `probe` (one fixed request carrying exactly the given `Credential`, classified with
+     `Outcome::from_http` or `Outcome::from_grpc`).
+   - Optional hooks: `auxiliary` (more processes, for example an upstream mock), `secrets`
+     (values beyond the fixture tokens that no log may carry), `host_overrides` (a JSON merge
+     patch on the Flight Control config), `probes_wrong_platform` (return `false` only for a
+     tenant-only listener, and say why).
 3. End the file with `oop_harness::oop_matrix!(MyGear::new()?);`.
 4. Build the executable in `test-oop-matrix` (`gears-rust.mk`), pass its path in a
    `E2E_<GEAR>_BINARY` variable and add `--test <gear>`.
-5. If the gear needs Flight Control to host something more (a policy, a registry rule), extend
-   `flight_control::config` rather than patching it per gear.
 
-Units still to add: the AuthZ plane (authz-resolver, tenant-resolver, resource-group),
-account-management, CredStore v2 and OAGW, as each gets its out-of-process executable.
+Notes for the units still to add:
+
+- **AuthZ plane** (authz-resolver, tenant-resolver, resource-group in one process): list one
+  `Entry` per gear. The test Flight Control composes in-process authz-resolver and
+  tenant-resolver with fixture plugins; to serve them from the unit instead, `host_overrides`
+  can replace their config (merge patch, `null` removes a key), but they stay linked in the
+  `event-broker` profile executable. A unit that must be the only provider needs a Flight
+  Control composition without them (a `test-flight-control` feature set), selected by its own
+  executable variable.
+- **OAGW**: put the upstream mock in `auxiliary` and order the gear after it with `.after(..)`.
+- **account-management, CredStore v2**: the recipe above as is; their tenant routes and any
+  platform route decide whether `probes_wrong_platform` stays `true`.
+- A unit of several gear processes is not modelled: the matrix supervises one gear process
+  (`GEAR`) and treats the rest as auxiliary.
 
 ## Gear-specific process tests
 

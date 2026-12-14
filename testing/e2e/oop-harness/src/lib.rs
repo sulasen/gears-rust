@@ -21,8 +21,11 @@
 )]
 
 pub mod binary;
+pub mod directory;
 pub mod failure;
+pub mod flight_control;
 pub mod home;
+pub mod matrix;
 pub mod poll;
 pub mod ports;
 pub mod process;

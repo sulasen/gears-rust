@@ -24,6 +24,38 @@ pub fn http_client() -> Result<Client> {
         .build()?)
 }
 
+/// Whether the `OoP` listener at `base` reports ready: `GET <base>/readyz`
+/// answers `200` with `"ready": true`. A connection failure is "not yet".
+pub async fn readyz(client: &Client, base: &str) -> Result<bool> {
+    let Ok(response) = client.get(format!("{base}/readyz")).send().await else {
+        return Ok(false);
+    };
+    if !response.status().is_success() {
+        return Ok(false);
+    }
+    let body: Value = response.json().await?;
+    Ok(body["ready"] == true)
+}
+
+/// Waits until `process` is live and its `OoP` listener at `base` reports
+/// ready ([`readyz`]), bounded by [`STARTUP`]. Fails at once if the process
+/// exits.
+pub async fn until_ready(process: &mut Process, base: &str) -> Result<()> {
+    let client = http_client()?;
+    let until = Instant::now() + STARTUP;
+    loop {
+        process.require_live()?;
+        if readyz(&client, base).await? {
+            return process.require_owned();
+        }
+        ensure!(
+            Instant::now() < until,
+            "{base}/readyz not ready within {STARTUP:?}"
+        );
+        sleep(RECHECK).await;
+    }
+}
+
 /// What a flight-control host must have published before it counts as ready.
 #[derive(Debug, Clone, Default)]
 pub struct AdmissionChecks<'a> {

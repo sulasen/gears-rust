@@ -103,6 +103,13 @@ impl GearUnit for EventBroker {
         self.readyz_base()
     }
 
+    /// The broker's listener serves tenant routes only (no platform-plane
+    /// route exists on it), so a wrong platform token can only be refused for
+    /// its missing bearer, which `Missing` already shows.
+    fn refusals(&self) -> &'static [Credential] {
+        &[Credential::Missing, Credential::OtherPlane]
+    }
+
     async fn consumer(&self, _fixture: &Fixture, endpoint: &str) -> Result<Consumer> {
         Ok(Consumer {
             broker: RestBroker::new(endpoint)?,

@@ -9516,7 +9516,6 @@ dependencies = [
  "cf-gears-toolkit-security",
  "oop-harness",
  "reqwest",
- "secrecy",
  "serde_json",
  "tokio",
  "tonic",

@@ -57,7 +57,7 @@ pub enum Scenario {
     ConsumerCall,
     /// A call without a credential, with a platform credential the topology
     /// does not accept, and with the valid credential of the other plane is
-    /// refused (`401` / `UNAUTHENTICATED`).
+    /// refused (`401` / `UNAUTHENTICATED`); see [`GearUnit::refusals`].
     RefusesBadCredentials,
     /// The gear is killed and started again: the consumer's existing client
     /// recovers within [`RECOVERY`], readiness and the directory entry return.
@@ -221,6 +221,20 @@ pub trait GearUnit {
 
     /// The endpoint the directory must resolve [`Self::locator`] to.
     fn advertised(&self) -> String;
+
+    /// The credentials [`Scenario::RefusesBadCredentials`] must see refused.
+    ///
+    /// All three by default. A gear whose listener serves no platform-plane
+    /// route drops [`Credential::WrongPlatform`]: on a tenant route a wrong
+    /// platform token is refused for the missing bearer, so the probe would
+    /// pass without reaching a platform check.
+    fn refusals(&self) -> &'static [Credential] {
+        &[
+            Credential::Missing,
+            Credential::WrongPlatform,
+            Credential::OtherPlane,
+        ]
+    }
 
     /// Builds the consumer's client against the resolved `endpoint`.
     async fn consumer(&self, fixture: &Fixture, endpoint: &str) -> Result<Self::Consumer>;
@@ -447,11 +461,7 @@ async fn refuses_bad_credentials<G: GearUnit>(
 ) -> Result<()> {
     let endpoint = until_resolvable(unit, fixture, running).await?;
     let consumer = unit.consumer(fixture, &endpoint).await?;
-    for credential in [
-        Credential::Missing,
-        Credential::WrongPlatform,
-        Credential::OtherPlane,
-    ] {
+    for &credential in unit.refusals() {
         let outcome = unit.call(fixture, &consumer, credential).await?;
         ensure!(
             outcome == Outcome::Refused,

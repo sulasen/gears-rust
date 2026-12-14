@@ -75,7 +75,7 @@ Every 1.0 gear's out-of-process unit runs the same six scenarios against a Fligh
 |---|---|
 | `ready_and_resolvable` | `/readyz` reports ready; the directory resolves the gear to its advertised endpoint and lists an instance |
 | `consumer_call` | the test process, as a consumer in another process, calls the gear's contract through the gear's own client at the resolved endpoint and is served |
-| `refuses_bad_credentials` | no credential, a platform token nobody accepts, and the valid credential of the other plane are each refused (`401` / `UNAUTHENTICATED`); a valid call still succeeds |
+| `refuses_bad_credentials` | no credential, a platform token nobody accepts, and the valid credential of the other plane are each refused (`401` / `UNAUTHENTICATED`); a valid call still succeeds. A unit whose listener has no platform-plane route drops the wrong-platform probe (`GearUnit::refusals`; Event Broker does) |
 | `recovers_from_gear_restart` | SIGKILL, then restart on the same address: the consumer's existing client is served again within `RECOVERY`, readiness and the directory entry return |
 | `graceful_shutdown` | SIGTERM: clean exit within `SHUTDOWN` (gears set `oop_http.drain_timeout_secs: DRAIN_TIMEOUT_SECS`), then the gear no longer resolves and is not listed |
 | `survives_flight_control_restart` | Flight Control is killed and restarted on its pinned addresses; the directory comes back empty, the same gear process registers again (logs `REREGISTERED`) and keeps serving |
@@ -105,7 +105,8 @@ them (CI: the `e2e-event-broker-process` job in `.github/workflows/e2e.yml`).
      `ctx.endpoint(flight_control::NODE, "gateway")`). The matrix adds the ordering,
      `TOOLKIT_DIRECTORY_ENDPOINT` and the `/readyz` readiness.
    - `readyz_base`, `gear_name`, `locator` (`Rest { gear }` or `Grpc { service }`) and
-     `advertised` (what the directory must resolve to).
+     `advertised` (what the directory must resolve to); override `refusals` only to drop a
+     probe that cannot reach the check it names, and say why.
    - `consumer` (the gear's client, built once and reused across restarts) and `call`, which
      carries the requested `Credential` and classifies the answer with `Outcome::from_http` or
      `Outcome::from_grpc`.

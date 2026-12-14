@@ -111,6 +111,7 @@ pub struct Process {
 impl Process {
     /// Starts `command` in its own process group with stdout and stderr
     /// captured to `<log_dir>/<name>.log`.
+    #[allow(unknown_lints, de1301_no_print_macros)] // process start lines go to the test runner's captured output
     pub fn spawn(
         mut command: Command,
         log_dir: &Path,
@@ -234,6 +235,7 @@ impl Process {
     }
 
     /// Waits until the child exits, bounded by [`STARTUP`].
+    #[allow(unknown_lints, de1301_no_print_macros)] // exit lines go to the test runner's captured output
     pub async fn exited(&mut self) -> Result<ExitStatus> {
         let started = Instant::now();
         let until = started + STARTUP;
@@ -309,6 +311,7 @@ impl Process {
     }
 
     /// Asks the child to shut down and requires a clean exit within [`REAP`].
+    #[allow(unknown_lints, de1301_no_print_macros)] // teardown errors go to the test runner's captured stderr
     pub async fn finish(&mut self) -> Result<()> {
         #[cfg(unix)]
         {
@@ -334,6 +337,7 @@ impl Process {
     ///
     /// When the identity check fails the child is still killed by handle, so
     /// it cannot be orphaned; the identity error is then returned.
+    #[allow(unknown_lints, de1301_no_print_macros)] // exit lines go to the test runner's captured output
     pub fn stop(&mut self) -> Result<()> {
         if self.child.try_wait()?.is_some() {
             return Ok(());
@@ -377,6 +381,7 @@ impl Process {
 }
 
 impl Drop for Process {
+    #[allow(unknown_lints, de1301_no_print_macros)] // teardown errors go to the test runner's captured stderr
     fn drop(&mut self) {
         if let Err(e) = self.stop() {
             eprintln!("Child teardown failed: {e}");

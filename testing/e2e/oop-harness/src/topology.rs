@@ -435,6 +435,7 @@ pub struct Running {
 }
 
 impl Drop for Running {
+    #[allow(unknown_lints, de1301_no_print_macros)] // teardown errors go to the test runner's captured stderr
     fn drop(&mut self) {
         if let Err(error) = self.shutdown() {
             eprintln!("Topology teardown failed: {error}");

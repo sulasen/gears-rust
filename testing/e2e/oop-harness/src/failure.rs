@@ -46,6 +46,7 @@ pub fn render_logs<'a>(logs: impl IntoIterator<Item = (&'a str, Result<String>)>
 
 /// Writes `report` to `out`. A write error is reported on stderr and not
 /// returned, so the scenario's own failure always reaches the caller.
+#[allow(unknown_lints, de1301_no_print_macros)] // the failure report goes to the test runner's captured stderr
 pub fn print_report(out: &mut impl Write, report: &str) {
     if let Err(error) = writeln!(out, "{report}") {
         eprintln!("failure logs not written: {error}");

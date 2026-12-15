@@ -363,10 +363,10 @@ gears:
 ### Reference Example
 
 Study the production implementation in `gears/system/tenant-resolver/`:
-- `tenant-resolver-sdk/` — SDK with `TenantResolverClient`, `TenantResolverPluginClient`, and GTS spec
+- `tenant-resolver-sdk/` — SDK with the `TenantResolverApi` and `TenantResolverPluginBackend` contracts and GTS spec
 - `tenant-resolver/` — Main gear that registers schema and selects plugin by vendor config
 - `plugins/static-tr-plugin/` — Config-based plugin implementation
-- `plugins/single-tenant-tr-plugin/` — Zero-config plugin implementation
+- `plugins/single-tenant-tr-plugin/` — Plugin that serves exactly one configured tenant (defaults need no configuration)
 
 Also see: `examples/plugin-gears/tenant-resolver/`
 

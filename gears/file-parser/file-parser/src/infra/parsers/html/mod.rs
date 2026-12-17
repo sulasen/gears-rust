@@ -19,14 +19,14 @@ use std::rc::Rc;
 use bytes::Bytes;
 use dom::{Dom, Node, NodeRef};
 
-use crate::domain::error::DomainError;
+use crate::domain::error::{DomainError, ParseLimit};
 use crate::domain::ir::{Inline, InlineStyle, ParsedBlock, TableBlock, TableCell, TableRow};
 use crate::domain::mime_table;
 
 use super::backend::{DocumentFormat, DocumentParser, ReadDocument, run_blocking};
 use super::inlines::{Inlines, link_target};
 use super::limits::{
-    ParseLimits, TableBudget, TextBudget, finish_title, push_title_text, table_note,
+    ParseLimits, TableBudget, TextBudget, finish_title, limit_exceeded, push_title_text, table_note,
 };
 
 /// Element nesting the converter follows. Deeper content is flattened into
@@ -693,11 +693,14 @@ impl Converter {
         let mut built: usize = 0;
         let mut remaining = self.budget.remaining().saturating_sub(self.building);
         let max_columns = self.budget.max_columns();
+        // `max_table_columns` is a hard limit: a table wider than it is not
+        // replaced by a note (only the table-cell budget may be), the
+        // document fails and the error names the limit.
+        let too_wide = |columns: usize| columns > max_columns;
         // Every row, empty or not, costs the table's width: checking rows x
         // width bounds the grid, the span fill and the per-row span updates.
-        let over = |rows: usize, width: usize, remaining: usize| {
-            width > max_columns || rows.saturating_mul(width) > remaining
-        };
+        let over =
+            |rows: usize, width: usize, remaining: usize| rows.saturating_mul(width) > remaining;
         let mut skipped = false;
         let mut current_group = None;
         'rows: for (in_head, group, row) in rows {
@@ -706,7 +709,11 @@ impl Converter {
                 covered.fill(0);
             }
             rows_seen += 1;
-            if over(rows_seen, width.max(covered.len()), remaining) {
+            let row_width = width.max(covered.len());
+            if too_wide(row_width) {
+                return Err(table_too_wide(max_columns));
+            }
+            if over(rows_seen, row_width, remaining) {
                 skipped = true;
                 break;
             }
@@ -734,6 +741,9 @@ impl Converter {
                         Some(0) => MAX_ROWSPAN,
                         _ => span("rowspan", MAX_ROWSPAN),
                     };
+                if too_wide((col + colspan).max(width)) {
+                    return Err(table_too_wide(max_columns));
+                }
                 if over(rows_seen, (col + colspan).max(width), remaining) {
                     built += cells.len();
                     skipped = true;
@@ -920,6 +930,14 @@ fn empty_cell() -> TableCell {
             inlines: vec![Inline::plain("")],
         }],
     }
+}
+
+/// The error for a table wider than `ParseLimits::max_table_columns`.
+fn table_too_wide(max_columns: usize) -> DomainError {
+    limit_exceeded(
+        ParseLimit::MaxTableColumns,
+        format!("table has more than {max_columns} columns"),
+    )
 }
 
 fn push_children_reversed<'a>(node: NodeRef<'a>, stack: &mut Vec<NodeRef<'a>>) {

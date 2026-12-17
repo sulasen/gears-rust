@@ -47,15 +47,20 @@
 //! response with no shape at all - because nothing ever gave it one - is
 //! this fallback's business.
 
+use std::future::poll_fn;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::{
-    body::{Body, to_bytes},
+    body::{Body, Bytes, HttpBody, to_bytes},
     extract::Request,
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, response::Parts},
     middleware::Next,
     response::Response,
 };
+use futures_core::Stream;
 use toolkit_canonical_errors::{CanonicalError, ForeignPassthrough, Http, Problem};
 
 use toolkit_trace_context::extract_trace_id;
@@ -94,6 +99,137 @@ const FOREIGN_BODY_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// it exists to bound a foreign peer's body before it's fully buffered.
 const MAX_PROBLEM_BODY_BYTES: usize = 64 * 1024;
 
+/// A `413 Payload Too Large` may be answered from the request's
+/// `Content-Length` before its body is read (tower-http's
+/// `RequestBodyLimitLayer` does exactly that). The client is then still
+/// sending: if the connection closes with unread bytes the kernel sends RST,
+/// and a client that writes its whole body before reading the response - as
+/// `httpx` does - loses the `413`. From this size up, the request body is
+/// kept reachable so the middleware can drain it before the response is
+/// returned.
+const EARLY_REJECT_DRAIN_MIN_BYTES: u64 = 1024 * 1024;
+
+/// Bodies declared larger than this are not drained: an abusive
+/// `Content-Length` is not a reason to read it all, and the client gets the
+/// same connection reset it got before.
+const EARLY_REJECT_DRAIN_MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Budget for draining a rejected body: a client must not hold the response
+/// indefinitely by sending slowly, and a request that declared more than it
+/// sends must not stall the response for long.
+const EARLY_REJECT_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Where the drained body lives. The inner service receives a
+/// [`SharedBodyStream`]; the slot keeps the real body reachable after an
+/// early rejection drops that stream.
+type SharedBodySlot = Arc<Mutex<Option<Pin<Box<Body>>>>>;
+
+/// A request body stream that shares the real body with the middleware, so an
+/// early rejection can still drain it. Polling is delegated; the lock is held
+/// only for the synchronous poll, never across an `.await`.
+struct SharedBodyStream {
+    slot: SharedBodySlot,
+}
+
+impl Stream for SharedBodyStream {
+    type Item = Result<Bytes, axum::Error>;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        loop {
+            let mut slot = lock_slot(&self.slot);
+            let Some(body) = slot.as_mut() else {
+                return Poll::Ready(None);
+            };
+            match body.as_mut().poll_frame(cx) {
+                Poll::Ready(Some(Ok(frame))) => {
+                    if let Ok(data) = frame.into_data()
+                        && !data.is_empty()
+                    {
+                        return Poll::Ready(Some(Ok(data)));
+                    }
+                    // A trailer (or an empty data frame): keep reading.
+                }
+                Poll::Ready(Some(Err(error))) => return Poll::Ready(Some(Err(error))),
+                Poll::Ready(None) => {
+                    *slot = None;
+                    return Poll::Ready(None);
+                }
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+}
+
+fn lock_slot(slot: &SharedBodySlot) -> std::sync::MutexGuard<'_, Option<Pin<Box<Body>>>> {
+    slot.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Moves `request`'s body into a [`SharedBodySlot`] when its declared size is
+/// in the range worth draining; returns the request and the slot (if any).
+fn with_shared_body(request: Request) -> (Request, Option<SharedBodySlot>) {
+    let declared_len = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    if !declared_len.is_some_and(|len| {
+        (EARLY_REJECT_DRAIN_MIN_BYTES..=EARLY_REJECT_DRAIN_MAX_BYTES).contains(&len)
+    }) {
+        return (request, None);
+    }
+
+    let slot: SharedBodySlot = Arc::new(Mutex::new(None));
+    let body_slot = Arc::clone(&slot);
+    let inner = Arc::clone(&slot);
+    let request = request.map(move |body| {
+        *lock_slot(&body_slot) = Some(Box::pin(body));
+        Body::from_stream(SharedBodyStream { slot: inner })
+    });
+    (request, Some(slot))
+}
+
+/// Reads and discards what is left of a rejected request body, within a byte
+/// cap and a timeout. An already-consumed body drains instantly.
+async fn drain_rejected_body(slot: &SharedBodySlot) {
+    let drain = async {
+        let mut total: u64 = 0;
+        loop {
+            let frame = poll_fn(|cx| {
+                let mut guard = lock_slot(slot);
+                let Some(body) = guard.as_mut() else {
+                    return Poll::Ready(None);
+                };
+                match body.as_mut().poll_frame(cx) {
+                    Poll::Ready(None) => {
+                        *guard = None;
+                        Poll::Ready(None)
+                    }
+                    frame => frame,
+                }
+            })
+            .await;
+            match frame {
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data() {
+                        total = total.saturating_add(data.len() as u64);
+                        if total >= EARLY_REJECT_DRAIN_MAX_BYTES {
+                            break;
+                        }
+                    }
+                }
+                Some(Err(_)) | None => break,
+            }
+        }
+    };
+    if tokio::time::timeout(EARLY_REJECT_DRAIN_TIMEOUT, drain)
+        .await
+        .is_err()
+    {
+        tracing::debug!("canonical error middleware: timed out draining a rejected request body");
+    }
+}
+
 /// Tower middleware function that fills `trace_id` / `instance` on canonical
 /// Problem responses and logs at `warn!` (4xx) / `error!` (5xx); wraps any
 /// other error-status response into a minimal RFC 9457 `Problem`.
@@ -114,7 +250,17 @@ pub async fn canonical_error_middleware(request: Request, next: Next) -> Respons
     let uri_path = request.uri().path().to_owned();
     let request_headers = request.headers().clone();
 
+    let (request, drain_slot) = with_shared_body(request);
     let response = next.run(request).await;
+
+    // An over-limit body is rejected from its `Content-Length` before it is
+    // read; drain what the client is still sending so closing the connection
+    // does not reset it away from a client that is still writing.
+    if response.status() == StatusCode::PAYLOAD_TOO_LARGE
+        && let Some(slot) = &drain_slot
+    {
+        drain_rejected_body(slot).await;
+    }
 
     if response.extensions().get::<ForeignPassthrough>().is_some() {
         return response;

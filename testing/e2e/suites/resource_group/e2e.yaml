@@ -48,3 +48,29 @@ profiles:
             tenant_types:
               - gts.cf.core.rg.group.v1~cf.core.rg.tenant.v1~
               - gts.cf.core.rg.group.v1~x.e2etest._.tenant.v1~
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/system/resource-group/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-resource-group-fr-manage-types
+  - cpt-cf-resource-group-fr-seed-types
+  - cpt-cf-resource-group-fr-reject-duplicate-type
+  - cpt-cf-resource-group-fr-validate-type-update-hierarchy
+  - cpt-cf-resource-group-fr-manage-entities
+  - cpt-cf-resource-group-fr-manage-membership
+  - cpt-cf-resource-group-fr-query-membership-relations
+  - cpt-cf-resource-group-fr-closure-table
+  - cpt-cf-resource-group-fr-query-group-hierarchy
+  - cpt-cf-resource-group-fr-subtree-operations
+  - cpt-cf-resource-group-fr-rest-api
+  - cpt-cf-resource-group-fr-odata-query
+  - cpt-cf-resource-group-fr-list-groups-depth
+  - cpt-cf-resource-group-fr-force-delete
+  - cpt-cf-resource-group-fr-jwt-auth
+  - cpt-cf-resource-group-fr-deterministic-errors
+  status: assigned

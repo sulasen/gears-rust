@@ -29,111 +29,111 @@
 
 #### End User
 
-**ID**: `fdd-user-settings-actor-end-user`
+**ID**: `cpt-cf-simple-user-settings-actor-end-user`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 **Role**: Platform user who stores and retrieves personal preferences and configuration data.
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 
 ### 2.2 System Actors
 
 #### Consumer Application
 
-**ID**: `fdd-user-settings-actor-consumer`
+**ID**: `cpt-cf-simple-user-settings-actor-consumer`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 **Role**: Application gear that stores/retrieves user settings on behalf of end users.
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 
 ## 3. Use Cases
 
 ### Store User Settings
 
-**ID**: [ ] `p1` `fdd-user-settings-usecase-store-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-usecase-store`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 User stores preference data (JSON format) associated with their account. System saves settings scoped to user and tenant.
 
-**Actors**: `fdd-user-settings-actor-end-user`, `fdd-user-settings-actor-consumer`
-<!-- fdd-id-content -->
+**Actors**: `cpt-cf-simple-user-settings-actor-end-user`, `cpt-cf-simple-user-settings-actor-consumer`
+<!-- cpt-cf-id-content -->
 
 ### Retrieve User Settings
 
-**ID**: [ ] `p1` `fdd-user-settings-usecase-retrieve-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-usecase-retrieve`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 User or application retrieves stored settings by key or all settings. System returns data scoped to user and tenant.
 
-**Actors**: `fdd-user-settings-actor-end-user`, `fdd-user-settings-actor-consumer`
-<!-- fdd-id-content -->
+**Actors**: `cpt-cf-simple-user-settings-actor-end-user`, `cpt-cf-simple-user-settings-actor-consumer`
+<!-- cpt-cf-id-content -->
 
 ### Update User Settings
 
-**ID**: [ ] `p1` `fdd-user-settings-usecase-update-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-usecase-update`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 User or application modifies existing settings. System merges updates with existing data.
 
-**Actors**: `fdd-user-settings-actor-end-user`, `fdd-user-settings-actor-consumer`
-<!-- fdd-id-content -->
+**Actors**: `cpt-cf-simple-user-settings-actor-end-user`, `cpt-cf-simple-user-settings-actor-consumer`
+<!-- cpt-cf-id-content -->
 
 ## 4. Functional Requirements
 
 ### Settings Storage
 
-**ID**: [ ] `p1` `fdd-user-settings-fr-storage-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-fr-storage`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 System SHALL store settings as JSON key-value pairs, support nested JSON objects, with tenant-scoped storage.
 
-**Actors**: `fdd-user-settings-actor-consumer`
-<!-- fdd-id-content -->
+**Actors**: `cpt-cf-simple-user-settings-actor-consumer`
+<!-- cpt-cf-id-content -->
 
 ### Settings Retrieval
 
-**ID**: [ ] `p1` `fdd-user-settings-fr-retrieval-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-fr-retrieval`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 System SHALL retrieve all settings for a user and retrieve a specific setting by key. For the fixed fields (`theme`, `language`), missing values are returned as defaults (`null`). For named settings, which have no defined default, a key that is not set is reported as not found (404), and it is simply absent from the list of all named settings.
 
-**Actors**: `fdd-user-settings-actor-consumer`
-<!-- fdd-id-content -->
+**Actors**: `cpt-cf-simple-user-settings-actor-consumer`
+<!-- cpt-cf-id-content -->
 
 ### Settings Management
 
-**ID**: [ ] `p1` `fdd-user-settings-fr-management-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-fr-management`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 System SHALL support updating existing settings, deleting settings by key, and merging updates with existing settings.
 
-**Actors**: `fdd-user-settings-actor-consumer`
-<!-- fdd-id-content -->
+**Actors**: `cpt-cf-simple-user-settings-actor-consumer`
+<!-- cpt-cf-id-content -->
 
 ## 5. Non-Functional Requirements
 
 ### Response Time
 
-**ID**: [ ] `p1` `fdd-user-settings-nfr-response-time-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-nfr-response-time`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 System SHALL respond in < 100ms P99 for reads and < 200ms P99 for writes.
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 
 ### Tenant Isolation
 
-**ID**: [ ] `p1` `fdd-user-settings-nfr-tenant-isolation-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-nfr-tenant-isolation`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 System SHALL ensure settings are strictly scoped to tenant with no cross-tenant access and user authentication required.
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 
 ### Data Consistency
 
-**ID**: [ ] `p1` `fdd-user-settings-nfr-consistency-v1`
+**ID**: [ ] `p1` `cpt-cf-simple-user-settings-nfr-consistency`
 
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 System SHALL provide ACID guarantees for writes with no partial updates.
-<!-- fdd-id-content -->
+<!-- cpt-cf-id-content -->
 
 ## 6. Out of Scope
 
@@ -149,3 +149,4 @@ System SHALL provide ACID guarantees for writes with no partial updates.
 | Date | Version | Author | Changes |
 |------|---------|--------|---------|
 | 2026-02-09 | 0.1.0 | System | Initial PRD for cypilot validation |
+| 2026-12-16 | 0.1.1 | factory | Re-key IDs `fdd-user-settings-*` → `cpt-cf-simple-user-settings-*` (actors, use cases, FR/NFR); drop `-v1` suffixes; `fdd-id-content` markers → `cpt-cf-id-content` |

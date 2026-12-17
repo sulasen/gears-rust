@@ -7,3 +7,17 @@ features:
 launcher: e2e-launcher
 config_gears:
   - file-parser
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/file-parser/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-file-parser-fr-upload
+  - cpt-cf-file-parser-fr-formats
+  - cpt-cf-file-parser-fr-extraction
+  - cpt-cf-file-parser-fr-markdown
+  status: assigned

@@ -31,3 +31,30 @@ env:
   APP__SERVER__HOME_DIR: "{root}/target/e2e-home-{suite_key}"
 # Pricing migrations are edited in place until production: start from an empty data root.
 clean_home: true
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/bss/pricing/docs/PRD.md
+  - gears/bss/approvals/docs/PRD.md
+  dependencies:
+  - gears/system/account-management/docs/PRD.md
+  - gears/bss/products/docs/PRD.md
+  - gears/system/resource-group/docs/PRD.md
+  ids:
+  - cpt-cf-bss-pricing-fr-entry-key
+  - cpt-cf-bss-pricing-fr-price
+  - cpt-cf-bss-pricing-fr-min-fee
+  - cpt-cf-bss-pricing-fr-publish-changes
+  - cpt-cf-bss-pricing-fr-approval-units
+  - cpt-cf-bss-pricing-fr-reference-protocol
+  - cpt-cf-bss-pricing-fr-book-export
+  - cpt-cf-bss-pricing-fr-settings
+  - cpt-cf-bss-pricing-fr-plans
+  - cpt-cf-bss-pricing-fr-resolve
+  - cpt-cf-bss-pricing-fr-price-read
+  - cpt-cf-bss-pricing-nfr-idempotency-concurrency
+  - cpt-cf-bss-approvals-fr-one-inbox
+  status: assigned

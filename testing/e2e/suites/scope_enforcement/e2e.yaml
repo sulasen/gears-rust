@@ -59,3 +59,12 @@ config_overrides:
               subject_id: "55555555-5555-5555-5555-555555555555"
               subject_tenant_id: "00000000-df51-5b42-9538-d2b56b7ee953"
               token_scopes: ["unrelated:scope"]
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test: []
+  dependencies: []
+  ids: []
+  status: not_assigned

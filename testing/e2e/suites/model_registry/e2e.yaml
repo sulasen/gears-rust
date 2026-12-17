@@ -11,3 +11,28 @@ env:
 clean_home: true
 config_gears:
   - model-registry
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/model-registry/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-model-registry-fr-provider-management
+  - cpt-cf-model-registry-fr-provider-disable
+  - cpt-cf-model-registry-fr-provider-sharing
+  - cpt-cf-model-registry-fr-provider-shadowing
+  - cpt-cf-model-registry-fr-model-identity
+  - cpt-cf-model-registry-fr-model-management
+  - cpt-cf-model-registry-fr-model-settings-validation
+  - cpt-cf-model-registry-fr-model-cost
+  - cpt-cf-model-registry-fr-model-approval
+  - cpt-cf-model-registry-fr-model-sharing
+  - cpt-cf-model-registry-fr-effective-catalog
+  - cpt-cf-model-registry-fr-resolve-model
+  - cpt-cf-model-registry-fr-list-available-models
+  - cpt-cf-model-registry-fr-tenant-isolation
+  - cpt-cf-model-registry-fr-management-api-conventions
+  status: assigned

@@ -85,6 +85,26 @@ impl Iterator for MarkdownRenderIter {
 impl MarkdownRenderIter {
     /// Render the header chunk (title + metadata)
     fn render_header(doc: &ParsedDocument) -> String {
+        // A plain-text document — what the plain-text parser emits for
+        // `.txt`, `.log` and `.md`, and nothing else does — is rendered as
+        // its source alone. A title heading and metadata block before the
+        // fence would turn the source into a document with structure, and a
+        // `.md` file would no longer start with its own code fence. A DOCX
+        // or PDF whose text happens to be all code blocks keeps its header.
+        if doc
+            .meta
+            .content_type
+            .as_deref()
+            .is_some_and(|content_type| content_type.eq_ignore_ascii_case("text/plain"))
+            && !doc.blocks.is_empty()
+            && doc
+                .blocks
+                .iter()
+                .all(|block| matches!(block, ParsedBlock::CodeBlock { .. }))
+        {
+            return String::new();
+        }
+
         let mut header = String::new();
 
         // Render title if present

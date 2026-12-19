@@ -241,9 +241,12 @@ async fn fall_back(
     let chain = target_chain(writes.writer().resolver(), reader, effective.tenant_id).await?;
     // @cpt-end:cpt-cf-settings-service-flow-value-writes-remove:p1:inst-vw-rm-5
     // @cpt-end:cpt-cf-settings-service-flow-value-writes-revert:p1:inst-vw-rev-6
+    let effective = render(&effective, pii, reader, &chain);
     Ok(Json(FallbackResultDto {
         change: render_committed(&committed, pii),
-        effective: render(&effective, pii, reader, &chain),
+        fallback: effective.fallback.clone(),
+        fallback_source: effective.fallback_source.clone(),
+        effective,
     })
     .into_response())
     // @cpt-end:cpt-cf-settings-service-flow-value-writes-remove:p1:inst-vw-rm-4
@@ -339,6 +342,19 @@ pub async fn clone_value(
     // @cpt-begin:cpt-cf-settings-service-flow-value-writes-clone:p1:inst-vw-clone-1
     let key = parse_key(&key)?;
     let to = parse_tenant(params.tenant.as_deref())?;
+    // The source names a scope: `/` is the platform, `/tenants/{id}` a tenant.
+    // A bare tenant id is accepted too, the spelling the clone carried before
+    // the scope path was pinned, so an existing client keeps working.
+    let from = match body.from.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(raw) => Some(match Uuid::parse_str(raw) {
+            Ok(tenant) => tenant,
+            Err(_) => {
+                let root = writes.writer().resolver().root_tenant().await?;
+                crate::domain::resolution::ScopeTarget::parse(raw)?.tenant_id(root)
+            }
+        }),
+    };
     // @cpt-end:cpt-cf-settings-service-flow-value-writes-clone:p1:inst-vw-clone-1
     // Both ends authorized: `read` for the source, `write` for the target,
     // and the declaration visible under both answers.
@@ -354,7 +370,7 @@ pub async fn clone_value(
     // change. A known refusal masks; any other failure stops here.
     let pii = may_read_pii(&enforcer, &ctx).await?;
     let outcome = writes
-        .clone_value(&actor, &key, body.from, to, if_match(&headers))
+        .clone_value(&actor, &key, from, to, if_match(&headers))
         .await;
     // @cpt-begin:cpt-cf-settings-service-flow-value-writes-clone:p1:inst-vw-clone-7
     respond(outcome.map(|committed| {
@@ -401,6 +417,12 @@ pub async fn batch_set(
             value,
             if_match,
         } = change;
+        // The batch carries its tag in the body rather than an `If-Match`
+        // header, so it is normalized the way the header is: the read's `ETag`
+        // is quoted for HTTP, while its body `etag` field is bare, and a client
+        // may send either. Without this the quoted header copy would never
+        // match the stored tag and every such change would read as stale.
+        let if_match = if_match.map(|tag| tag.trim().trim_matches('"').to_owned());
         // A key that does not parse, or a value the text guard refuses, is
         // this entry's fault alone, like any other fault of one change:
         // reported in its place and published, and the rest proceeds.

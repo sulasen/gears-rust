@@ -360,19 +360,14 @@ impl AuditStore {
         query: &ODataQuery,
     ) -> Result<Listing<StoredAuditRecord>, DomainError> {
         // @cpt-begin:cpt-cf-settings-service-flow-audit-store-history:p1:inst-as-hist-7
-        // The scope's own records, plus the setting's scopeless ones. A
-        // declaration event belongs to no tenant and would otherwise be
-        // invisible from every scope — including the one the reader is asking
-        // about — yet "who defined this setting, and when" is part of the same
-        // story as "who changed its value here". `tenant_id = $1` is never true
-        // for NULL, so the branch has to be explicit.
+        // The pair's own records, and only those: an exact match on
+        // `(declaration_key, tenant_id)`, so the history of an untouched pair
+        // is an empty page. Definition records carry no tenant and belong to
+        // the setting's story, not to any one scope's — the subtree read, which
+        // is explicitly across tenants, is the mode that includes them.
         let base = AuditEntity::find()
             .filter(audit_record::Column::DeclarationKey.eq(declaration_key))
-            .filter(
-                sea_orm::Condition::any()
-                    .add(audit_record::Column::TenantId.eq(tenant_id))
-                    .add(audit_record::Column::TenantId.is_null()),
-            );
+            .filter(audit_record::Column::TenantId.eq(tenant_id));
         // Bound to the pair this history pages: a cursor minted for another
         // setting's or another scope's history, or for the subtree history of
         // the same pair, carries another binding and is refused, instead of

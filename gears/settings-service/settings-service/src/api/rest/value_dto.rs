@@ -95,9 +95,10 @@ pub fn render_pending(pending: &PendingSecret) -> PendingSecretDto {
 #[derive(Debug, Clone)]
 #[toolkit_macros::api_dto(request)]
 pub struct CloneRequest {
-    /// The source tenant; absent, the caller's own tenant.
+    /// The source scope: `/` for the platform, `/tenants/{id}` for a tenant,
+    /// or a bare tenant id. Absent, the caller's own tenant.
     #[serde(default)]
-    pub from: Option<Uuid>,
+    pub from: Option<String>,
 }
 
 /// One change of `POST /settings/batch`.
@@ -211,6 +212,11 @@ pub fn render_committed(committed: &Committed, may_read_pii: bool) -> SetResultD
 pub struct FallbackResultDto {
     /// The change as recorded.
     pub change: SetResultDto,
+    /// The fallback the scope resolves to now, beside the full effective read
+    /// below — the value the revert or removal leaves in effect.
+    pub fallback: Value,
+    /// Where that fallback comes from: `inherited` or `schema_default`.
+    pub fallback_source: String,
     /// What the scope resolves to now.
     pub effective: EffectiveValueDto,
 }

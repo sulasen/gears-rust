@@ -178,6 +178,9 @@ pub enum Staged {
         /// Whether the entry was adopted from an earlier stage rather than
         /// created by this write — then it is not this write's to release.
         adopted: bool,
+        /// What the scope resolved to before the write, when it held no row:
+        /// the old side of the transition a first write reports and records.
+        prior_value: Option<Value>,
     },
     /// Fall back to the inherited value.
     Revert,
@@ -717,7 +720,15 @@ where
         // preview of the check the commit makes again under its lock, which
         // is the one that decides; a row that moves in between is refused
         // there, having cost one store entry — the race, not the rule.
-        if let StagePrecondition::Judge(if_match) = precondition {
+        // What the scope resolved to before this write, when it holds no row of
+        // its own: the nearest ancestor's override or the Schema Default. It is
+        // read here, outside the transaction, because the resolution walks the
+        // tenant hierarchy and that call must not be made from inside the
+        // mutation's transaction (a database-backed resolver then refuses the
+        // nested connection). The commit uses it only if it still finds no row,
+        // which the tag check under its lock guarantees when the caller wrote
+        // against the absent state.
+        let prior_value = if let StagePrecondition::Judge(if_match) = precondition {
             let current = self
                 .values
                 .find_one(
@@ -728,7 +739,24 @@ where
                 )
                 .await?;
             precondition::evaluate(if_match, &value_state_tag(current.as_ref()))?;
-        }
+            if current.is_none() {
+                let key =
+                    SettingKey::parse(&declaration.key).map_err(|e| DomainError::Internal {
+                        diagnostic: format!("stored key `{}` does not parse: {e}", declaration.key),
+                    })?;
+                Some(
+                    self.resolver
+                        .resolve(conn, &key, gated.target)
+                        .await?
+                        .value
+                        .clone(),
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let value = match change {
             Change::Set(value) => value,
             Change::AdoptSecret {
@@ -749,6 +777,7 @@ where
                     secret_ref: Some(secret_ref),
                     pending_id: Some(pending_id),
                     adopted: true,
+                    prior_value,
                 });
                 // @cpt-end:cpt-cf-settings-service-flow-secret-values-stage:p1:inst-sv-stage-8
             }
@@ -809,6 +838,7 @@ where
                 secret_ref: Some(secret_ref),
                 pending_id: Some(intent.id),
                 adopted: false,
+                prior_value,
             });
         }
         Ok(Staged::Set {
@@ -816,6 +846,7 @@ where
             secret_ref: None,
             pending_id: None,
             adopted: false,
+            prior_value,
         })
         // @cpt-end:cpt-cf-settings-service-algo-value-writes-commit:p1:inst-vw-commit-4
         // @cpt-end:cpt-cf-settings-service-flow-secret-values-set:p1:inst-sv-set-1
@@ -948,7 +979,19 @@ where
         precondition::evaluate(if_match, &value_state_tag(current.as_ref()))?;
         // @cpt-end:cpt-cf-settings-service-algo-value-writes-commit:p1:inst-vw-commit-3
         // @cpt-end:cpt-cf-settings-service-algo-value-writes-commit:p1:inst-vw-commit-2
-        let old_value = current.as_ref().map(image_of);
+        // The value before the change, as the caller saw it: the scope's own
+        // row when one exists, otherwise what the scope resolved to until now —
+        // the nearest ancestor's override or the Schema Default, captured by
+        // the stage before this transaction opened. A first write therefore
+        // reports what it replaces, as a later one reports the row it
+        // overwrites (`cpt-cf-settings-service-fr-live-read-activation`: the set
+        // result reports old → new value), and the audit record carries that
+        // same pre-image rather than no pre-image at all.
+        let prior_value = match staged {
+            Staged::Set { prior_value, .. } => prior_value.clone(),
+            Staged::Revert | Staged::Remove => None,
+        };
+        let old_value = current.as_ref().map(image_of).or(prior_value);
         let mut released_secret = None;
         let (stored, operation) = match staged {
             Staged::Set {
@@ -956,6 +999,7 @@ where
                 secret_ref,
                 pending_id,
                 adopted,
+                ..
             } => {
                 // @cpt-begin:cpt-cf-settings-service-flow-secret-values-set:p1:inst-sv-set-6
                 // @cpt-dod:cpt-cf-settings-service-dod-secret-values-reference-only:p1

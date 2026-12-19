@@ -334,3 +334,58 @@ All incoming requirements above are `p1`. Enable only profiles within [PRD scope
 - [PRD](PRD.md): `Covers` maps incoming requirement IDs to product requirements.
 - [DESIGN](DESIGN.md), [features and acceptance cases](DECOMPOSITION.md): architecture, implementation allocation and V scenarios.
 - [DECISIONS](DECISIONS.md): commercial and ownership decisions.
+
+## Requests from the app specs (2026-12-19)
+
+The 16 app specifications in `gears-apps` build against this gear; these are the obligations they place on it,
+each taken from a gap ADR's More Information (the ADR stays the requirement's home). Requesting app in parentheses.
+
+### From `api-monetization` (requested `p2`)
+
+> The gear **MUST** state whether a postpaid subscription to a usage-only plan may be created from accepted Pricing terms and an Accounts use grant without an Orders document. If it may not, the gear **MUST** name the order profile such a signup uses, including `category = new_sale`, one plan item, the partner's billing account and an idempotency key.
+
+- Source: `api-monetization/docs/ADR/0001-cpt-app-api-monetization-adr-acquisition-through-orders.md`
+
+> The gear **MUST** change the base plan of a subscription at a requested boundary (immediate or next period start). The gear **MUST** keep the subscription identity across the change. The gear **MUST** publish the replacement facts for both plans' served intervals, so that quota consumption continues across the change.
+
+- Source: `api-monetization/docs/ADR/0011-cpt-app-api-monetization-adr-plan-change-as-replacement.md`
+
+### From `msp-cloud-portal` (requested `p1`)
+
+> The gear **MUST** accept an overdue signal for a payer and seller from the invoicing owner and apply the evaluated grace ladder (reminder, suspension after N days, cancellation after M days), where N and M are the provider-configured ladder values held in `settings-service`, exactly once per signal. It **MUST** resume on payment resolution as `cpt-cf-bss-subscriptions-fr-suspend-resume` defines it.
+
+- Source: `msp-cloud-portal/docs/ADR/0003-cpt-app-msp-cloud-portal-adr-app-overdue-scheduler.md`
+
+> The gear **MUST** carry, for one resource-owned service, a wholesale and a retail commercial leg with their own seller, payer and accepted price bindings. It **MUST** attribute each usage record to the service once. It **MUST** publish billable facts per leg.
+
+- Source: `msp-cloud-portal/docs/ADR/0004-cpt-app-msp-cloud-portal-adr-two-leg-resale.md`
+
+> The gear **MUST** support an immediate base-plan change in both directions with proration of the current period, keeping the subscription and its attributed resources.
+
+- Source: `msp-cloud-portal/docs/ADR/0011-cpt-app-msp-cloud-portal-adr-no-package-changes.md`
+
+### From `product-analytics` (requested `p1`)
+
+> `bss.subscriptions` **MUST** publish the acquisition-origin adapter contract and enable a self-serve origin type (`cpt-cf-bss-subscriptions-fr-order-originated-create`). An app checkout **MUST** then be able to create and activate a subscription with an accepted price binding, an account-use grant and uncertain-create recovery, without an order document.
+
+- Source: `product-analytics/docs/ADR/0009-cpt-app-product-analytics-adr-checkout-acquisition-origin.md`
+
+### From `product-analytics` (requested `p2`)
+
+> The gear **MUST** support removing a component from a live subscription effective at the next billing-period boundary, without credits or refunds, publishing the changed composition to Rating and Entitlements.
+
+- Source: `product-analytics/docs/ADR/0010-cpt-app-product-analytics-adr-no-mid-term-decreases.md`
+
+### From `subscription-billing` (requested `p1`)
+
+> The gear **MUST** apply a base-plan change on an existing subscription, immediately or at a scheduled boundary, as one revision that ends the old plan link and starts the new one. It **MUST** publish replacement commercial facts for Rating's proration. It **MUST** keep the subscription id, holder and entitlement assignments.
+
+- Source: `subscription-billing/docs/ADR/0001-cpt-app-subscription-billing-adr-plan-switch-cancel-and-replace.md`
+
+> The gear **MUST** provision a trial from an accepted trial offer, grant the paid composition's posture at zero charge for the trial interval, and convert it to the accepted paid terms at the trial end when a payment route is authorized, or end it otherwise, keeping one subscription id.
+
+- Source: `subscription-billing/docs/ADR/0006-cpt-app-subscription-billing-adr-trial-as-zero-price-plan.md`
+
+> The gear **MUST** accept a collection-failure signal per payer and billing account, apply the accepted grace and nonpayment ladder to every affected subscription, and lift the restriction on a collection-success signal.
+
+- Source: `subscription-billing/docs/ADR/0015-cpt-app-subscription-billing-adr-app-overdue-states.md`

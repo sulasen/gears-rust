@@ -209,3 +209,48 @@ Both incoming requirements are `p1`: they gate the first activation profile that
 - [DESIGN](DESIGN.md): architecture and contract authority; [§4.1](DESIGN.md#41-capability-gates) lists what each open gate blocks.
 - [Commercial Quotas](../../docs/quotas/DESIGN.md), merged in [PR #5973](https://github.com/constructorfabric/gears-rust/pull/5973): E-U01 maps to G04-G06, E-U03/E-U04 to G02, E-U06 to G03, and application operations to G07. Check references against the accepted version before qualification.
 - [DECISIONS](DECISIONS.md): accepted design decisions and the status of each owner integration question.
+
+## Requests from the app specs (2026-12-19)
+
+The 16 app specifications in `gears-apps` build against this gear; these are the obligations they place on it,
+each taken from a gap ADR's More Information (the ADR stays the requirement's home). Requesting app in parentheses.
+
+### From `api-monetization` (requested `p1`)
+
+> The gear **MUST** ship a qualified quota adapter profile whose receiving system is the platform `quota-enforcement` gear, mapping each desired quota to a quota on the resource-owning tenant's subject with the accepted metric, period and cap.
+
+- Source: `api-monetization/docs/ADR/0008-cpt-app-api-monetization-adr-app-quota-adapter.md`
+
+### From `api-monetization` (requested `p2`)
+
+> `bss.entitlements` **MUST** ship an adapter profile whose receiving system is the license backend. The profile **MUST** fence withdrawals by generation.
+
+- Source: `api-monetization/docs/ADR/0009-cpt-app-api-monetization-adr-license-grant-bridge.md`
+
+### From `msp-cloud-portal` (requested `p1`)
+
+> The gear **MUST** provide a service adapter for `infrastructure-resource-manager` that passes the Confirmation scenarios in this ADR (provision-from-order, failed provisioning, overdue ladder and cancel-service per version, including a duplicated and a reordered work order), applies a work order as one deployment per assignment, fences by generation and reports confirmed outcomes from IRM operation state.
+
+- Source: `msp-cloud-portal/docs/ADR/0005-cpt-app-msp-cloud-portal-adr-app-irm-service-adapter.md`
+
+> The gear **MUST** provide a qualified quota adapter for `system.quota-enforcement`, including confirmed restriction for suspension.
+
+- Source: `msp-cloud-portal/docs/ADR/0006-cpt-app-msp-cloud-portal-adr-app-quota-adapter.md`
+
+### From `product-analytics` (requested `p1`)
+
+> The gear **MUST** ship, or name the owner of, a quota application adapter that applies desired quota sets as `quota-enforcement` allocation quotas under the Commercial Quotas contract. The adapter **MUST** include revision fencing. It **MUST** include recovery by the original operation.
+
+- Source: `product-analytics/docs/ADR/0008-cpt-app-product-analytics-adr-app-quota-adapter.md`
+
+### From `product-analytics` (requested `p2`)
+
+> The gear **MUST** support a consumption-quota profile: a plan rule with an amount per window aligned to the subscription's billing period, projected as a desired quota set whose window renews with each period, with the same provenance and fencing as allocation limits.
+
+- Source: `product-analytics/docs/ADR/0007-cpt-app-product-analytics-adr-event-allowance-outside-entitlements.md`
+
+### From `subscription-billing` (requested `p1`)
+
+> The gear **MUST** ship a quota adapter that passes the `quota-enforcement` conformance suite for apply, read, suspension and resume. It **MUST** apply a desired quota set as `quota-enforcement` quotas on the customer tenant. It **MUST** confirm complete application. It **MUST** restrict on suspension and restore on resume without resetting consumption.
+
+- Source: `subscription-billing/docs/ADR/0009-cpt-app-subscription-billing-adr-app-quota-adapter.md`

@@ -1284,3 +1284,24 @@ The [owner contract/readiness matrix](DESIGN.md#contract-05-commercial-owner-rea
 - [ ] Deliver current-version approval/consent independence, amendment reapproval and Workflow production integration with actual owner providers.
 
 Lifecycle continues consuming Workflow adapter facts under D-175; no new direct provider verification API is introduced. Runtime, permissions and owner signoff remain open, and doubles never close production requirements.
+
+## Requests from the app specs (2026-12-19)
+
+The 16 app specifications in `gears-apps` build against this gear; these are the obligations they place on it,
+each taken from a gap ADR's More Information (the ADR stays the requirement's home). Requesting app in parentheses.
+
+### From `b2b-commerce` (requested `p1`)
+
+> The gear **MUST** support a `new_sale` line whose fulfillment is a one-time fulfillment without a subscription, recording a fulfillment reference per line instead of a subscription id. An order **MUST** complete only when every line has shipped, and cancelling an order **MUST** release the reservations of every unshipped line (`cpt-cf-bss-orders-fr-order-atomic-fulfillment`).
+
+- Source: `b2b-commerce/docs/ADR/0002-cpt-app-b2b-commerce-adr-physical-fulfillment-receiver.md`
+
+### From `crm` (requested `p1`)
+
+> The gear **MUST** accept a payer and a resource party that are customer records of the seller (a party reference with the seller's tenant), without requiring them to be platform tenants.
+
+- Source: `crm/docs/ADR/0005-cpt-app-crm-adr-customer-tenant-on-first-order.md`
+
+> The gear **MUST** accept one-time goods lines that spawn no subscription, with their own completion evidence.
+
+- Source: `crm/docs/ADR/0007-cpt-app-crm-adr-won-at-approval-erp-handoff.md`

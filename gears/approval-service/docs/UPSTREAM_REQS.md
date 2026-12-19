@@ -113,3 +113,26 @@ The future gear **MUST** notify relevant stakeholders on approval status changes
 
 - **PRD** (when created): [PRD.md](./PRD.md)
 - **Design** (when created): [DESIGN.md](./DESIGN.md)
+
+## Requests from the app specs (2026-12-19)
+
+The 16 app specifications in `gears-apps` build against this gear; these are the obligations they place on it,
+each taken from a gap ADR's More Information (the ADR stays the requirement's home). Requesting app in parentheses.
+
+### From `developer-portal` (requested `p1`)
+
+> The gear **MUST** record approval requests and immutable decisions with approver, expiry and the subject they bind to (such as a plan hash). It **MUST** refuse self-approval. It **MUST** expose decisions to the admission path.
+
+- Source: `developer-portal/docs/ADR/0009-cpt-app-developer-portal-adr-app-approval-ledger.md`
+
+### From `hr-people` (requested `p1`)
+
+> The gear **MUST** provide a multi-step approval model: approver resolution by rule, sequential approval levels, escalation after a timeout, and idempotent decisions.
+
+- Source: `hr-people/docs/ADR/0002-cpt-app-hr-people-adr-app-tasks-and-approvals.md`
+
+### From `itsm-assets` (requested `p1`)
+
+> The gear **MUST** provide an approval object bound to a subject resource, with an approver policy, an ordered chain, a quorum, a self-approval ban, invalidation when the subject changes, and an immutable decision record naming each actor.
+
+- Source: `itsm-assets/docs/ADR/0006-cpt-app-itsm-assets-adr-app-approval-workflow.md`

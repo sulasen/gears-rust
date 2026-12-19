@@ -1161,3 +1161,78 @@ production dependency.
 - **Dependency evidence** (2026-10-08): pricing `gears/bss/pricing` (D-384…D-427, D-437, D-467, D-501…D-514, D-520, D-521), products `gears/bss/products` (P-D-229…P-D-259, upstream P-D-265), subscriptions SUB-D-28/29, orders-lifecycle D-154/D-162/D-167.
 - **Decomposition**: [`DECOMPOSITION.md`](./DECOMPOSITION.md) §3.1 (which feature each ask blocks).
 - **Downstream register**: Orders Lifecycle's asks of Rating are in `gears/bss/orders-lifecycle/docs/UPSTREAM_REQS.md` §2.2.
+
+## Requests from the app specs (2026-12-19)
+
+The 16 app specifications in `gears-apps` build against this gear; these are the obligations they place on it,
+each taken from a gap ADR's More Information (the ADR stays the requirement's home). Requesting app in parentheses.
+
+### From `api-monetization` (requested `p1`)
+
+> `bss.rating` **MUST** name the owner of billing-period state and invoice composition for its deliveries. Until that owner exists, `bss.rating` **MUST** document the consumer obligations a non-gear consumer meets: (a) completeness check; (b) single rounding per line; (c) adjustment on posted periods.
+
+- Source: `api-monetization/docs/ADR/0002-cpt-app-api-monetization-adr-app-invoice-composer.md`
+
+> The gear **MUST** provide a nonbinding evaluation of a subscription's open period from its pinned bindings and the usage accepted so far. The evaluation **MUST** return per-item amounts marked provisional. The gear **MUST** provide the evaluation at a cost of one per subscription per minute.
+
+- Source: `api-monetization/docs/ADR/0004-cpt-app-api-monetization-adr-usage-estimator.md`
+
+### From `api-monetization` (requested `p2`)
+
+> The gear **MUST** reopen `prepaid_drawdown` commitment pools so that in-commit usage is rated against a prepaid balance. The gear **MUST** publish the pool's depletion as an event.
+
+- Source: `api-monetization/docs/ADR/0003-cpt-app-api-monetization-adr-prepaid-wallet-as-quota.md`
+
+> The gear **MUST** state its supported input volume in records per day per deployment for a `SUM` usage meter. It **MUST** either rate at 500M records per day or define a pre-aggregation contract (window, idempotency and correction rules) that a usage source may rely on.
+
+- Source: `api-monetization/docs/ADR/0005-cpt-app-api-monetization-adr-minute-rollup-meter.md`
+
+> `bss.rating` **MUST** rate a binding in its book currency only, and **MUST NOT** apply an FX rate. The Ledger converts each invoice into the functional currency at post with the FX snapshot from `bss.rate-provider`.
+
+- Source: `api-monetization/docs/ADR/0006-cpt-app-api-monetization-adr-price-book-per-currency.md`
+
+> The gear **MUST** rate one plan item across several dimension values of its entry's key, producing one charge line per value, each with the price bound to that value.
+
+- Source: `api-monetization/docs/ADR/0007-cpt-app-api-monetization-adr-region-skus.md`
+
+### From `developer-portal` (requested `p2`)
+
+> The gear **MUST** rate metered infrastructure usage (resource-hours by resource type) against a versioned, tenant-overridable rate card and return rated amounts reproducible for any past period.
+
+- Source: `developer-portal/docs/ADR/0010-cpt-app-developer-portal-adr-app-rate-card.md`
+
+### From `msp-cloud-portal` (requested `p1`)
+
+> The gear **MUST** publish, per billing group and period, a complete rated-result revision with a completeness flag that an invoicing consumer can wait for before closing the period.
+
+- Source: `msp-cloud-portal/docs/ADR/0001-cpt-app-msp-cloud-portal-adr-app-invoice-builder.md`
+
+### From `msp-cloud-portal` (requested `p2`)
+
+> `bss.rating` **MUST** decide R-06 so that a level meter (peak or time-weighted) can be rated, or state normatively that emitters integrate levels into `SUM` meters.
+
+- Source: `msp-cloud-portal/docs/ADR/0010-cpt-app-msp-cloud-portal-adr-app-resource-meter.md`
+
+> `bss.rating` **MUST** reject a price whose currency differs from the billing account's currency and record the refusal; it **MUST NOT** convert the amount.
+
+- Source: `msp-cloud-portal/docs/ADR/0013-cpt-app-msp-cloud-portal-adr-single-currency-books.md`
+
+### From `product-analytics` (requested `p2`)
+
+> The gear **MUST** rate a SUM-fold usage type from collector aggregates per rating window, so that its input volume is bounded by subscriptions and windows rather than by the number of usage records, with corrections taken from collector invalidations.
+
+- Source: `product-analytics/docs/ADR/0003-cpt-app-product-analytics-adr-hourly-rating-rollup.md`
+
+> The gear **MUST** return, for a subscription's binding of record and the current rating window, the largest quantity whose charge does not exceed a given amount, using the same tier semantics as rating.
+
+- Source: `product-analytics/docs/ADR/0006-cpt-app-product-analytics-adr-billing-limit-to-event-cap.md`
+
+### From `subscription-billing` (requested `p1`)
+
+> The gear **MUST** evaluate a proposed change (quantity increase, component addition, plan change or cancellation) on an existing subscription without side effects and return the prorated charges and credits it would produce.
+
+- Source: `subscription-billing/docs/ADR/0008-cpt-app-subscription-billing-adr-preview-from-resolved-totals.md`
+
+> The gear **MUST** consume usage through the usage-collector feed with its cursor and invalidations. It **MUST** rate usage SKUs of an active subscription in arrears per billing period.
+
+- Source: `subscription-billing/docs/ADR/0014-cpt-app-subscription-billing-adr-usage-capped-not-billed.md`

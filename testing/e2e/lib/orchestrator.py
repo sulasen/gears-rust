@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import atexit
 import os
+import re
+import socket
 import subprocess
 import tempfile
 import time
@@ -18,6 +20,11 @@ from typing import Any, Callable, Protocol, runtime_checkable
 
 import pytest
 
+try:
+    import fcntl
+except ImportError:  # Windows: port claims fall back to the availability check.
+    fcntl = None  # type: ignore[assignment]
+
 from lib.budgets import SERVER_STARTUP_TIMEOUT_SECS
 
 
@@ -25,6 +32,7 @@ from lib.budgets import SERVER_STARTUP_TIMEOUT_SECS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]  # testing/e2e/lib -> repo root
 DEFAULT_CONFIG = PROJECT_ROOT / "config" / "e2e-local.yaml"
+DEFAULT_PORT = 8086
 
 
 # ── Sidecar protocol ─────────────────────────────────────────────────────
@@ -52,7 +60,9 @@ class GearTestEnv:
     config_patch: Callable[[str, "GearTestEnv"], str] | None = None
 
     # Server
-    port: int = 8086
+    # The configured port is preferred; `test_env` falls back to a free one when
+    # another suite already holds it (see `_choose_port`).
+    port: int = DEFAULT_PORT
     # Tests need completed preparation; lifecycle scenarios can opt into /healthz.
     health_path: str = "/readyz"
     health_timeout: int = SERVER_STARTUP_TIMEOUT_SECS
@@ -133,6 +143,75 @@ def _resolve_binary(env: GearTestEnv) -> Path:
     )
 
 
+def _port_is_free(port: int) -> bool:
+    """True when nothing is listening on `port` on any interface."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        # Ignore lingering TIME_WAIT connections from a previous run; a live
+        # listener still makes bind fail.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("0.0.0.0", port))
+        except OSError:
+            return False
+    return True
+
+
+def _free_port() -> int:
+    """An ephemeral port the OS is willing to hand out right now."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+# Held open for the session so the OS lock lasts until the process exits.
+_port_claims: list[Any] = []
+
+
+def _claim_port(port: int) -> bool:
+    """Atomically claim `port` for this process, so a concurrent run backs off.
+
+    `_port_is_free` alone races: two suites starting together can both see the
+    preferred port free before either has started its server. The lock makes the
+    claim exclusive and is released when the process exits.
+    """
+    if fcntl is None:
+        return True
+    lock = Path(tempfile.gettempdir()) / f"cf-gears-e2e-port-{port}.lock"
+    fh = open(lock, "w")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return False
+    _port_claims.append(fh)
+    return True
+
+
+def _choose_port(preferred: int) -> int:
+    """Use the suite's port when it is free, else a free one.
+
+    A single run keeps the port it has always used; a second suite started
+    alongside it gets an ephemeral port instead of colliding.
+    """
+    if _port_is_free(preferred) and _claim_port(preferred):
+        return preferred
+    port = _free_port()
+    print(f"[orchestrator] Port {preferred} is in use; using free port {port}")
+    return port
+
+
+_BIND_ADDR_RE = re.compile(r'(bind_addr\s*:\s*"?[^"\s:]+:)(\d+)')
+
+
+def _apply_bind_addr(config_text: str, port: int) -> str:
+    """Point every ``bind_addr`` port at `port`, keeping its host.
+
+    Applied after the suite's `config_patch`, so a patch that already moved the
+    port is harmless: it is rewritten to the same value.
+    """
+    return _BIND_ADDR_RE.sub(lambda m: f"{m.group(1)}{port}", config_text)
+
+
 def _prepare_config(env: GearTestEnv) -> Path:
     """Load config, apply patches, write to temp file."""
     config_src = env.config_path or DEFAULT_CONFIG
@@ -143,6 +222,8 @@ def _prepare_config(env: GearTestEnv) -> Path:
 
     if env.config_patch:
         config_text = env.config_patch(config_text, env)
+
+    config_text = _apply_bind_addr(config_text, env.port)
 
     tmp = tempfile.NamedTemporaryFile(
         prefix="e2e-config-", suffix=".yaml", mode="w", delete=False,
@@ -214,8 +295,9 @@ def _wait_healthy(env: GearTestEnv) -> None:
 def test_env(gear_test_env: GearTestEnv):
     """Orchestrate the full server lifecycle for a test gear.
 
+    0. Pick a port and publish it as E2E_BASE_URL
     1. Start sidecars (so ports are known)
-    2. Prepare config (with sidecar ports injected via config_patch)
+    2. Prepare config (port + sidecar ports injected via config_patch)
     3. Resolve binary (from E2E_BINARY or PATH)
     4. Start server
     5. Wait for health
@@ -223,6 +305,11 @@ def test_env(gear_test_env: GearTestEnv):
     7. Teardown: stop server, stop sidecars
     """
     env = gear_test_env
+
+    # 0. Pick the port — the configured one, or a free one when it is taken —
+    #    and publish it so fixtures that read E2E_BASE_URL see this server.
+    env.port = _choose_port(env.port)
+    os.environ["E2E_BASE_URL"] = f"http://localhost:{env.port}"
 
     # 1. Start sidecars
     sidecar_handles: dict[str, Any] = {}

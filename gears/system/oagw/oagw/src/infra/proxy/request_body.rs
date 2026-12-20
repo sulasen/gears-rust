@@ -2,8 +2,9 @@
 //! a failure on the caller's side of the body means for the request.
 
 use std::error::Error as StdError;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt as _;
@@ -14,6 +15,34 @@ use crate::domain::error::DomainError;
 
 /// Largest initial buffer for a body read whole.
 const INITIAL_BUFFER_CAPACITY: usize = 64 * 1024;
+
+/// How much of an over-limit body is read and discarded before the 413 goes
+/// out: the caller may still be writing, and closing the connection with its
+/// data unread makes the close a reset that can lose the response.
+const STREAMED_BODY_DRAIN_LIMIT: usize = 1024 * 1024;
+
+/// How long that drain may take. A caller that keeps sending past both bounds
+/// gets the close without the response, as before.
+const STREAMED_BODY_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The terminal error of a stream that exceeded the size limit.
+const OVER_LIMIT_DETAIL: &str = "request body exceeds the configured limit";
+
+/// Where [`limit_body_stream`] is in the caller's body.
+enum BodyPhase {
+    /// Passing the body through, checking its length.
+    Streaming,
+    /// The limit is breached: reading and discarding what is still arriving,
+    /// so the caller finishes writing before the response is sent.
+    Draining {
+        /// Bytes that may still be read and discarded.
+        budget: usize,
+        /// When the drain gives up.
+        deadline: tokio::time::Instant,
+    },
+    /// The terminal item was yielded.
+    Done,
+}
 
 /// What happened on our side of a streamed request body.
 #[derive(Default)]
@@ -138,73 +167,115 @@ impl StreamedBodyState {
 /// Enforce `max_body` and the `declared` length on a streamed request body,
 /// recording failures and the clean end in `state`. Empty chunks are
 /// dropped. A breach or a stream error ends the stream with an error, which
-/// aborts the upstream request without completing its framing. A stream
-/// that ends short of `declared` is recorded here; the engine's sized body
-/// fails the request.
+/// aborts the upstream request without completing its framing. A breach
+/// first drains the rest of the caller's body, bounded by
+/// [`STREAMED_BODY_DRAIN_LIMIT`] bytes and [`STREAMED_BODY_DRAIN_TIMEOUT`]:
+/// the caller may still be writing, and the connection close that follows
+/// the 413 is a reset (losing the response) while its data is unread. A
+/// stream that ends short of `declared` is recorded here; the engine's sized
+/// body fails the request.
 pub(super) fn limit_body_stream(
     stream: BodyStream,
     max_body: usize,
     declared: Option<u64>,
     state: Arc<StreamedBodyState>,
 ) -> impl futures_util::Stream<Item = Result<Bytes, BoxError>> + Send {
-    let seen = Arc::new(AtomicUsize::new(0));
-    let seen_at_end = Arc::clone(&seen);
-    let end = Arc::clone(&state);
-    let limited = stream.filter_map(move |chunk| {
-        let total = seen.load(Ordering::Relaxed);
-        let item = match chunk {
-            Ok(bytes) if bytes.is_empty() => None,
-            Ok(bytes) => {
-                let total = total.saturating_add(bytes.len());
-                seen.store(total, Ordering::Relaxed);
-                // The size limit first: a chunk past both it and the
-                // declared length is a 413, not a length mismatch.
-                if total > max_body {
-                    tracing::warn!(
-                        total_bytes = total,
-                        max_body,
-                        "streaming body exceeded max size, aborting"
-                    );
-                    let _ = state.exceeded.set(total);
-                    state.finished.store(false, Ordering::Release);
-                    Some(Err("request body exceeds the configured limit".into()))
-                } else if let Some(len) = declared
-                    && total as u64 > len
-                {
-                    let _ = state.mismatched.set((total, len));
-                    state.finished.store(false, Ordering::Release);
-                    Some(Err("request body exceeds its declared length".into()))
-                } else {
-                    // All declared bytes are in: the stream may stay open
-                    // (the engine's sized body stops reading here).
-                    if declared == Some(total as u64) {
-                        state.mark_finished();
+    futures_util::stream::unfold(
+        (stream, BodyPhase::Streaming, 0usize),
+        move |(mut stream, mut phase, mut total)| {
+            let state = Arc::clone(&state);
+            async move {
+                loop {
+                    match phase {
+                        BodyPhase::Done => return None,
+                        BodyPhase::Streaming => match stream.next().await {
+                            None => {
+                                if let Some(len) = declared
+                                    && (total as u64) < len
+                                {
+                                    let _ = state.mismatched.set((total, len));
+                                } else {
+                                    state.mark_finished();
+                                }
+                                return None;
+                            }
+                            Some(Err(e)) => {
+                                tracing::debug!(error = %e, "body stream chunk error");
+                                state.stream_failed(e.as_ref(), total);
+                                return Some((Err(e), (stream, BodyPhase::Done, total)));
+                            }
+                            Some(Ok(bytes)) if bytes.is_empty() => {}
+                            Some(Ok(bytes)) => {
+                                total = total.saturating_add(bytes.len());
+                                // The size limit first: a chunk past both it
+                                // and the declared length is a 413, not a
+                                // length mismatch.
+                                if total > max_body {
+                                    tracing::warn!(
+                                        total_bytes = total,
+                                        max_body,
+                                        "streaming body exceeded max size, aborting"
+                                    );
+                                    let _ = state.exceeded.set(total);
+                                    state.finished.store(false, Ordering::Release);
+                                    phase = BodyPhase::Draining {
+                                        budget: STREAMED_BODY_DRAIN_LIMIT,
+                                        deadline: tokio::time::Instant::now()
+                                            + STREAMED_BODY_DRAIN_TIMEOUT,
+                                    };
+                                } else if let Some(len) = declared
+                                    && total as u64 > len
+                                {
+                                    let _ = state.mismatched.set((total, len));
+                                    state.finished.store(false, Ordering::Release);
+                                    return Some((
+                                        Err("request body exceeds its declared length".into()),
+                                        (stream, BodyPhase::Done, total),
+                                    ));
+                                } else {
+                                    // All declared bytes are in: the stream
+                                    // may stay open (the engine's sized body
+                                    // stops reading here).
+                                    if declared == Some(total as u64) {
+                                        state.mark_finished();
+                                    }
+                                    return Some((
+                                        Ok(bytes),
+                                        (stream, BodyPhase::Streaming, total),
+                                    ));
+                                }
+                            }
+                        },
+                        BodyPhase::Draining { budget, deadline } => {
+                            if budget == 0 || tokio::time::Instant::now() >= deadline {
+                                return Some((
+                                    Err(OVER_LIMIT_DETAIL.into()),
+                                    (stream, BodyPhase::Done, total),
+                                ));
+                            }
+                            match tokio::time::timeout_at(deadline, stream.next()).await {
+                                Ok(Some(Ok(bytes))) => {
+                                    phase = BodyPhase::Draining {
+                                        budget: budget.saturating_sub(bytes.len()),
+                                        deadline,
+                                    };
+                                }
+                                // The body ended, the caller's stream failed,
+                                // or it stalled past the bounds: the 413
+                                // stands.
+                                Ok(None) | Ok(Some(Err(_))) | Err(_) => {
+                                    return Some((
+                                        Err(OVER_LIMIT_DETAIL.into()),
+                                        (stream, BodyPhase::Done, total),
+                                    ));
+                                }
+                            }
+                        }
                     }
-                    Some(Ok(bytes))
                 }
             }
-            Err(e) => {
-                tracing::debug!(error = %e, "body stream chunk error");
-                state.stream_failed(e.as_ref(), total);
-                Some(Err(e))
-            }
-        };
-        std::future::ready(item)
-    });
-    // Polled only once the caller's stream has ended. After an error item
-    // the body state reports the failure first, whatever this says.
-    let end = futures_util::stream::once(async move {
-        let total = seen_at_end.load(Ordering::Relaxed);
-        if let Some(len) = declared
-            && (total as u64) < len
-        {
-            let _ = end.mismatched.set((total, len));
-            return;
-        }
-        end.mark_finished();
-    })
-    .filter_map(|()| std::future::ready(None));
-    limited.chain(end)
+        },
+    )
 }
 
 /// Read a streamed request body whole, for a stage that needs its bytes,

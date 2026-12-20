@@ -27,3 +27,25 @@ features:
 launcher: pytest
 pytest_args:
   - -vv
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/bss/orders/docs/PRD.md
+  dependencies:
+  - gears/bss/pricing/docs/PRD.md
+  ids:
+  - cpt-cf-bss-orders-fr-order-create
+  - cpt-cf-bss-orders-fr-order-submit
+  - cpt-cf-bss-orders-fr-order-state-machine
+  - cpt-cf-bss-orders-fr-order-idempotency
+  - cpt-cf-bss-orders-fr-order-history
+  - cpt-cf-bss-orders-fr-order-events
+  - cpt-cf-bss-orders-fr-order-authorization
+  - cpt-cf-bss-orders-nfr-order-audit-completeness
+  - cpt-cf-bss-orders-nfr-order-idempotency
+  - cpt-cf-bss-orders-nfr-order-snapshot-integrity
+  - cpt-cf-bss-orders-interface-order-ops
+  status: assigned

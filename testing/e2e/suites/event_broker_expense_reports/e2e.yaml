@@ -18,3 +18,14 @@
 # printed guide's text) needs no Docker and always runs.
 suite: event-broker-expense-reports
 launcher: pytest
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/system/event-broker/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-evbk-fr-rfc9457-errors
+  status: assigned

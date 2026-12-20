@@ -17,3 +17,38 @@ config_gears:
   # refuses to start: "Database is not configured for gear 'resource-group'".
   - resource-group
   - static-idp-plugin
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/system/account-management/docs/PRD.md
+  dependencies:
+  - gears/system/resource-group/docs/PRD.md
+  ids:
+  - cpt-cf-account-management-fr-service-account-provision
+  - cpt-cf-account-management-fr-service-account-list
+  - cpt-cf-account-management-fr-service-account-rotate
+  - cpt-cf-account-management-fr-service-account-revoke
+  - cpt-cf-account-management-fr-service-account-secret-confidentiality
+  - cpt-cf-account-management-interface-service-account-api
+  - cpt-cf-account-management-fr-children-query
+  - cpt-cf-account-management-nfr-tenant-isolation
+  - cpt-cf-account-management-nfr-authentication-context
+  - cpt-cf-account-management-fr-create-child-tenant
+  - cpt-cf-account-management-fr-tenant-read
+  - cpt-cf-account-management-fr-tenant-status-change
+  - cpt-cf-account-management-fr-tenant-soft-delete
+  - cpt-cf-account-management-fr-tenant-metadata-schema
+  - cpt-cf-account-management-fr-tenant-metadata-crud
+  - cpt-cf-account-management-fr-tenant-metadata-api
+  - cpt-cf-account-management-fr-tenant-metadata-list
+  - cpt-cf-account-management-interface-tenant-metadata-api
+  - cpt-cf-account-management-interface-tenant-mgmt-api
+  - cpt-cf-account-management-fr-user-group-rg-type
+  - cpt-cf-account-management-fr-idp-user-provision
+  - cpt-cf-account-management-fr-idp-user-deprovision
+  - cpt-cf-account-management-fr-idp-user-query
+  - cpt-cf-account-management-fr-mode-conversion-approval
+  status: assigned

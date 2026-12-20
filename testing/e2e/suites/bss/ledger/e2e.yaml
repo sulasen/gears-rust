@@ -20,3 +20,20 @@ env:
   APP__SERVER__HOME_DIR: "{root}/target/e2e-home-{suite_key}"
 # Ledger migrations are edited in place until production: start from an empty data root.
 clean_home: true
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/bss/ledger/docs/PRD.md
+  dependencies:
+  - gears/bss/rate-provider/docs/PRD.md
+  - gears/system/account-management/docs/PRD.md
+  - gears/system/resource-group/docs/PRD.md
+  ids:
+  - cpt-cf-bss-ledger-fr-money-rounding-scale
+  - cpt-cf-bss-ledger-fr-invoice-post-direct-split
+  - cpt-cf-bss-ledger-fr-account-classes
+  - cpt-cf-bss-ledger-fr-tenant-isolation-posting
+  status: assigned

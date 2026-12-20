@@ -7,3 +7,16 @@ features:
 launcher: e2e-launcher
 config_gears:
   - simple-user-settings
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/simple-user-settings/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-simple-user-settings-fr-storage
+  - cpt-cf-simple-user-settings-fr-retrieval
+  - cpt-cf-simple-user-settings-fr-management
+  status: assigned

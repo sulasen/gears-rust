@@ -112,8 +112,11 @@ async fn read_blocks(
 ) -> Result<Vec<ParsedBlock>, DomainError> {
     let limits = limits.clone();
     run_blocking("plain text", move || {
-        let text = String::from_utf8(content)
-            .map_err(|e| DomainError::parse_error(format!("Failed to decode UTF-8: {e}")))?;
+        // Routing is by extension, not by content: a `.txt` upload may hold
+        // bytes that are not UTF-8 at all (an image renamed, say). Decoding
+        // lossily keeps it a verbatim text document instead of turning a
+        // routed request into a 400.
+        let text = String::from_utf8_lossy(&content);
         text_to_blocks(&text, language, &limits)
     })
     .await

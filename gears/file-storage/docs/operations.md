@@ -350,15 +350,17 @@ descriptive error if the value is *set but does not parse* (`parse_optional`/`pa
 `FS_SIDECAR_MAX_BODY_BYTES=5GB`. Only a genuinely unset variable uses the default.
 
 A failed finalize/report-part callback (after the sidecar's retry budget, see `post_with_retry` /
-`CALLBACK_MAX_ATTEMPTS` in `src/bin/sidecar.rs`) returns `502 Bad Gateway` to the client, with these exceptions for
-the single-part finalize, decided by the control plane's status. A `400` (the control plane rejected the content: size
-against the policy, MIME, the stored-object check) on the `PUT` that created the object is relayed to the client as
-`400` with the control plane's message, and the sidecar deletes the object best-effort, so a corrected retry goes
-through as a fresh upload. A `404` (the version was deleted concurrently) on the creating `PUT` is answered `404` and
-the object is deleted the same way. A `400` on a replay (the object already existed) is `409 content already
-published`: the stored bytes were published and the control plane still rejects them. Every other `4xx` (`401`,
-`403`, `408`, `429`, ...) and `5xx` is `502` and the object is **kept** — another sidecar may already have finalized
-it, e.g. during a secret rotation — and a retry of the same `PUT` is allowed and is never turned into `409`. The backend write itself
+`CALLBACK_MAX_ATTEMPTS` in `src/bin/sidecar.rs`) returns `502 Bad Gateway` to the client. There is **no** client-facing
+`400`/`404` relay for a control-plane rejection: a `4xx` or `5xx` from the control plane — including the finalize
+callback's `400` for a size-policy, MIME, or stored-object rejection, and a `404` for a version deleted concurrently —
+is reported to the client as `502`, with the control plane's rejection `detail` preserved in the body so a content
+rejection stays identifiable. The object is **kept**, never deleted: another sidecar may already have finalized it
+(e.g. during a secret rotation), and a retry of the same `PUT` with the same bytes is always safe. The sole exception
+is a replay (a `PUT` whose bytes are already published): a control-plane `400` there is `409 content already
+published` — the stored bytes were published and the control plane still rejects them — while any other control-plane
+`4xx` or `5xx` on a replay is `502`, exactly as for a first upload. Because the stored blob is never overwritten, a
+corrected retry after a content rejection needs a fresh upload URL (`POST /files` or `POST /files/{id}/versions`), not
+a re-`PUT` of the rejected one. The backend write itself
 is **create-exclusive, not overwrite-safe**: `StorageBackend::publish_exclusive` writes only the *first* time a
 given backend path is empty — a retried `PUT` to the same signed URL never overwrites bytes already landed there,
 it reports `created: false` and leaves the stored blob untouched. The documented recovery is still to retry the `PUT`

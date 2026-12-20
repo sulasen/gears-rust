@@ -9,3 +9,20 @@ config_gears:
   - file-storage
 sidecars:
   - file-storage
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/file-storage/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-file-storage-fr-upload-file
+  - cpt-cf-file-storage-fr-download-file
+  - cpt-cf-file-storage-fr-delete-file
+  - cpt-cf-file-storage-fr-multipart-upload
+  - cpt-cf-file-storage-fr-auto-bind
+  - cpt-cf-file-storage-fr-signed-urls
+  - cpt-cf-file-storage-fr-backend-capabilities
+  status: assigned

@@ -44,3 +44,35 @@ profiles:
       OAGW_E2E_PROFILE: "sqlite"
       # Where 19.1 reads the stored rows; set it when `home_dir` moves.
       OAGW_E2E_DB: "{root}/target/e2e-home-{suite_key}/oagw/oagw.db"
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/system/oagw/docs/PRD.md
+  dependencies:
+  - gears/credstore/docs/PRD.md
+  - gears/system/cluster/docs/PRD.md
+  ids:
+  - cpt-cf-oagw-fr-upstream-mgmt
+  - cpt-cf-oagw-fr-route-mgmt
+  - cpt-cf-oagw-fr-enable-disable
+  - cpt-cf-oagw-fr-config-persistence
+  - cpt-cf-oagw-fr-request-proxy
+  - cpt-cf-oagw-fr-auth-injection
+  - cpt-cf-oagw-fr-rate-limiting
+  - cpt-cf-oagw-fr-header-transform
+  - cpt-cf-oagw-fr-streaming
+  - cpt-cf-oagw-fr-hierarchical-config
+  - cpt-cf-oagw-fr-alias-resolution
+  - cpt-cf-oagw-fr-error-codes
+  - cpt-cf-oagw-fr-request-secret-refs
+  - cpt-cf-oagw-fr-builtin-plugins
+  - cpt-cf-oagw-nfr-ssrf-protection
+  - cpt-cf-oagw-nfr-credential-isolation
+  - cpt-cf-oagw-nfr-input-validation
+  - cpt-cf-oagw-nfr-high-availability
+  - cpt-cf-oagw-interface-management-api
+  - cpt-cf-oagw-interface-proxy-api
+  status: assigned

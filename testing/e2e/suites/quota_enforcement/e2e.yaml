@@ -100,3 +100,28 @@ config_overrides:
       config:
         vendor: "constructorfabric"
         priority: 100
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/system/quota-enforcement/docs/PRD.md
+  - gears/system/quota-resolver/docs/PRD.md
+  dependencies:
+  - gears/system/cluster/docs/PRD.md
+  ids:
+  - cpt-cf-quota-enforcement-fr-debit
+  - cpt-cf-quota-enforcement-fr-hard-quota-reject
+  - cpt-cf-quota-enforcement-fr-tenant-isolation
+  - cpt-cf-quota-enforcement-nfr-tenant-isolation-integrity
+  - cpt-cf-quota-enforcement-fr-bulk-quota-crud
+  - cpt-cf-quota-resolver-fr-debit
+  - cpt-cf-quota-resolver-fr-platform-plane
+  - cpt-cf-quota-resolver-nfr-tenant-scoping
+  - cpt-cf-quota-resolver-fr-lease
+  - cpt-cf-quota-resolver-fr-return
+  - cpt-cf-quota-resolver-fr-quota-state
+  - cpt-cf-quota-resolver-fr-principal-mapping
+  - cpt-cf-quota-resolver-fr-tenant-plane
+  status: assigned

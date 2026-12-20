@@ -10,3 +10,36 @@ pytest_args:
   - --mode
   - offline
   - -vv
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/mini-chat/docs/PRD.md
+  dependencies:
+  - gears/credstore/docs/PRD.md
+  ids:
+  - cpt-cf-mini-chat-fr-chat-crud
+  - cpt-cf-mini-chat-fr-model-selection
+  - cpt-cf-mini-chat-fr-chat-streaming
+  - cpt-cf-mini-chat-fr-conversation-history
+  - cpt-cf-mini-chat-fr-streaming-cancellation
+  - cpt-cf-mini-chat-fr-file-upload
+  - cpt-cf-mini-chat-fr-image-upload
+  - cpt-cf-mini-chat-fr-code-interpreter
+  - cpt-cf-mini-chat-fr-web-search
+  - cpt-cf-mini-chat-fr-attachment-deletion
+  - cpt-cf-mini-chat-fr-thread-summary
+  - cpt-cf-mini-chat-fr-turn-mutations
+  - cpt-cf-mini-chat-fr-message-reactions
+  - cpt-cf-mini-chat-fr-quota-enforcement
+  - cpt-cf-mini-chat-fr-token-budget
+  - cpt-cf-mini-chat-fr-cost-metrics
+  - cpt-cf-mini-chat-fr-chat-deletion-cleanup
+  - cpt-cf-mini-chat-fr-quota-billing-architecture
+  - cpt-cf-mini-chat-fr-ux-recovery
+  - cpt-cf-mini-chat-contract-sse-streaming
+  - cpt-cf-mini-chat-interface-turn-status
+  - cpt-cf-mini-chat-nfr-tenant-isolation
+  status: assigned

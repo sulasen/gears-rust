@@ -13,3 +13,16 @@ config_gears:
   - settings-service
   - credstore
   - static-credstore-plugin
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/settings-service/docs/PRD.md
+  dependencies:
+  - gears/credstore/docs/PRD.md
+  ids:
+  - cpt-cf-settings-service-fr-authn-role-gating
+  - cpt-cf-settings-service-fr-cascading-inheritance
+  status: assigned

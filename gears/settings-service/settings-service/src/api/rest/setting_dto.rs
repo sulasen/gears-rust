@@ -531,6 +531,15 @@ pub struct SettingItemDto {
     pub key: String,
     /// `resolved`, `not_found`, `retired`, `unavailable` or `error`.
     pub outcome: String,
+    /// The effective value at the top level when `outcome` is `resolved`, so a
+    /// listing can read a row's value without unwrapping the full effective
+    /// read. The same value, masked the same way, is inside `effective`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+    /// Where that value came from: `own_override`, `inherited` or
+    /// `schema_default`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// The effective value, when `outcome` is `resolved`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective: Option<EffectiveValueDto>,
@@ -587,6 +596,8 @@ impl SettingItemDto {
         Self {
             key: effective.key.clone(),
             outcome: "resolved".to_owned(),
+            value: Some(effective.value.clone()),
+            source: Some(effective.source.clone()),
             effective: Some(effective),
             detail: None,
             mode: None,
@@ -608,6 +619,8 @@ impl SettingItemDto {
         Self {
             key: key.to_owned(),
             outcome: outcome.to_owned(),
+            value: None,
+            source: None,
             effective: None,
             detail: Some(err.wire_message()),
             mode: None,

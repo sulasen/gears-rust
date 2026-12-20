@@ -8,3 +8,28 @@ features:
 launcher: pytest
 pytest_args:
   - -vv
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/system/usage-collector/docs/PRD.md
+  - gears/system/usage-collector/plugins/timescaledb-usage-collector-plugin/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-usage-collector-fr-ingestion
+  - cpt-cf-usage-collector-fr-record-quantity
+  - cpt-cf-usage-collector-fr-billing-fields-on-read
+  - cpt-cf-usage-collector-fr-query-raw
+  - cpt-cf-usage-collector-fr-query-aggregation
+  - cpt-cf-usage-collector-fr-ingestion-authorization
+  - cpt-cf-usage-collector-fr-tenant-isolation
+  - cpt-cf-usage-collector-fr-idempotency
+  - cpt-cf-usage-collector-fr-record-identity
+  - cpt-cf-uc-plugin-fr-record-persistence
+  - cpt-cf-uc-plugin-fr-quantity-fidelity
+  - cpt-cf-uc-plugin-fr-idempotent-dedup
+  - cpt-cf-uc-plugin-fr-raw-query
+  - cpt-cf-uc-plugin-fr-aggregated-query
+  status: assigned

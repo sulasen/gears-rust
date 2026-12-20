@@ -9,3 +9,27 @@ launcher: e2e-launcher
 config_gears:
   - credstore
   - static-credstore-plugin
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/credstore/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-credstore-fr-put-secret
+  - cpt-cf-credstore-fr-get-secret
+  - cpt-cf-credstore-fr-delete-secret
+  - cpt-cf-credstore-fr-tenant-scoping
+  - cpt-cf-credstore-fr-secretref-validation
+  - cpt-cf-credstore-fr-sharing-modes
+  - cpt-cf-credstore-fr-hierarchical-resolve
+  - cpt-cf-credstore-fr-secret-shadowing
+  - cpt-cf-credstore-fr-optimistic-concurrency
+  - cpt-cf-credstore-fr-secret-types
+  - cpt-cf-credstore-fr-write-lifecycle
+  - cpt-cf-credstore-fr-immutable-value-versions
+  - cpt-cf-credstore-nfr-confidentiality
+  - cpt-cf-credstore-nfr-tenant-isolation
+  status: assigned

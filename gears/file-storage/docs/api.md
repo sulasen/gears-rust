@@ -871,7 +871,9 @@ access or carry substantially more per-request state in the token than it does t
     answers `409 Conflict` without calling finalize — this `PUT` took no effect, and a still-`pending` version is never
     finalized with a digest of bytes that were not stored. Otherwise it calls finalize with this attempt's size/hash.
     If finalize succeeds (a benign retry of an upload whose finalize never landed, or whose response was lost) the
-    `PUT` converges to `200` with the original bind headers; a control-plane `4xx` is also `409`. With no control
+    `PUT` converges to `200` with the original bind headers; a control-plane `400` on the replay is reported as `409`
+    (`content already published` — the stored bytes were published and the control plane still rejects them), while
+    any other control-plane `4xx` is `502`, as for a first upload. With no control
     plane configured a replay is `409` (nothing can confirm it matches the stored object). A failed read-back is
     `500`; a transport failure or a control-plane `5xx` is `502`, as for a first upload.
 
@@ -905,8 +907,10 @@ access or carry substantially more per-request state in the token than it does t
   `check_quota_bytes` are a permissive no-op and this `429` cause cannot currently occur. See
   [operations.md](./operations.md#storage-quota-not-enforced).
 - `502 Bad Gateway` — the sidecar's own response to the client when its finalize or report-part callback to the
-  control plane fails (transport error after retries, or the control plane rejects the callback with a 4xx/5xx; on a
-  replayed `PUT` a control-plane `4xx` is reported as `409` instead). This
+  control plane fails (transport error after retries, or the control plane rejects the callback with a 4xx/5xx —
+  including a content-policy rejection of the just-uploaded bytes; the control plane's `detail` is preserved and the
+  stored object is kept, never deleted). On a replayed `PUT`, only a control-plane `400` is reported as `409`
+  instead; every other status stays `502`. This
   is a **retry signal**: the callback failure does not mean the bytes failed to land — see "Data-plane callbacks"
   above (`FS_SIDECAR_FINALIZE_TIMEOUT_SECS`/`FS_SIDECAR_FINALIZE_CONNECT_TIMEOUT_SECS`) for the retry/timeout
   configuration and the decision between `200`, `409`, and `502` on a replayed `PUT`.

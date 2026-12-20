@@ -22,8 +22,52 @@ from .mock_provider.server import MockProviderServer, DummyMockProvider
 
 # ── Constants ─────────────────────────────────────────────────────────────
 
-BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8087")
-API_PREFIX = f"{BASE_URL}/cf/mini-chat/v1"
+
+def _published_base_url() -> str:
+    """The base URL of the server this run talks to.
+
+    The orchestrator picks the port — this suite's configured one, or a free
+    one when that is already taken — and publishes it as ``E2E_BASE_URL``
+    before the server starts. Resolve it when a request is built, not at
+    import: test modules import ``API_PREFIX`` during collection, before the
+    orchestrator has chosen the port, so a plain module-level string would
+    keep the pre-run default and miss a fallback port.
+    """
+    url = os.environ.get("E2E_BASE_URL") or os.environ.get("BASE_URL")
+    return (url or "http://127.0.0.1:8087").rstrip("/")
+
+
+class _HarnessUrl:
+    """A URL string that follows ``E2E_BASE_URL`` at use time.
+
+    Tests build every request URL from ``API_PREFIX`` (an f-string or a
+    concatenation), so the two operations they need — ``__format__`` and
+    ``__add__`` — resolve the published port on each call.
+    """
+
+    __slots__ = ("_path",)
+
+    def __init__(self, path: str = "") -> None:
+        self._path = path
+
+    def _value(self) -> str:
+        return _published_base_url() + self._path
+
+    def __str__(self) -> str:
+        return self._value()
+
+    def __format__(self, spec: str) -> str:
+        return format(self._value(), spec)
+
+    def __add__(self, other: str) -> str:
+        return self._value() + other
+
+    def __repr__(self) -> str:
+        return f"<E2E URL resolving at use: {self._value()}>"
+
+
+BASE_URL = _HarnessUrl()
+API_PREFIX = _HarnessUrl("/cf/mini-chat/v1")
 
 # NOTE: model_id is unique across providers in this test catalog by convention,
 # not by system design. The production model policy plugin could map the same

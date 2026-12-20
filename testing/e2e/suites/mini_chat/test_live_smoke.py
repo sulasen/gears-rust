@@ -12,17 +12,17 @@ Tests skip gracefully when the provider is unavailable (Azure upstream errors).
 from __future__ import annotations
 
 import io
-import os
 import time
 
 import httpx
 import pytest
 
+from .conftest import API_PREFIX as API
+from .conftest import BASE_URL
+
 # Real LLM calls only: offline, the suite's mock-based tests cover the same paths.
 pytestmark = pytest.mark.online_only
 
-BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8087")
-API = f"{BASE_URL}/cf/mini-chat/v1"
 TIMEOUT = 90
 
 # Model IDs must match the e2e model catalog (testing/e2e/suites/mini_chat/config/base.yaml)

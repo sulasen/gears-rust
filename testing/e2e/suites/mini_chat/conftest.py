@@ -22,7 +22,30 @@ from .mock_provider.server import MockProviderServer, DummyMockProvider
 
 # ── Constants ─────────────────────────────────────────────────────────────
 
-BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8087")
+# The port the orchestrator is asked for. Chosen here, at conftest import,
+# because test modules build their request URLs from the module-level constants
+# below during import — before the session fixtures run. `_choose_port` is
+# idempotent, so `gear_test_env` / `test_env` get this same port (or the same
+# fallback) when they start the server.
+SUITE_PORT = 8087
+
+
+def _resolve_base_url() -> str:
+    """The base URL of the server this run talks to.
+
+    ``BASE_URL`` keeps working as a manual override (point the suite at a
+    server of your own). Otherwise the orchestrator's port choice is made now,
+    so the plain strings below follow a fallback port too.
+    """
+    url = os.environ.get("BASE_URL")
+    if url:
+        return url.rstrip("/")
+    from lib.orchestrator import _choose_port
+
+    return f"http://127.0.0.1:{_choose_port(SUITE_PORT)}"
+
+
+BASE_URL = _resolve_base_url()
 API_PREFIX = f"{BASE_URL}/cf/mini-chat/v1"
 
 # NOTE: model_id is unique across providers in this test catalog by convention,
@@ -1141,7 +1164,7 @@ def gear_test_env(request):
         # Binary resolved from E2E_BINARY env var, or found in PATH/target.
         config_path=MODULE_DIR / "config" / "base.yaml",
         config_patch=_patch_mini_chat_config,
-        port=8087,
+        port=SUITE_PORT,
         health_path="/cf/readyz",
         # 90 s predates the shared budget; kept so this suite does not get less time.
         health_timeout=max(90, SERVER_STARTUP_TIMEOUT_SECS),

@@ -42,6 +42,19 @@ SCENARIOS_DIR = Path(__file__).resolve().parents[4] / "gears" / "system" / "oagw
 _SKIP_DIRS = {"flows", "examples"}
 
 
+def _base_url() -> str:
+    """OAGW's base URL: the suite override, else the port the harness published.
+
+    The launcher starts the server on the port it publishes as ``E2E_BASE_URL``
+    (the shared one, or a free fallback when that port is taken). Reading it
+    here keeps the fixtures on that server; ``E2E_OAGW_BASE_URL`` still wins
+    for a manually pointed run.
+    """
+    return os.getenv("E2E_OAGW_BASE_URL") or os.getenv(
+        "E2E_BASE_URL", "http://localhost:8086"
+    )
+
+
 def _scenario_index() -> dict[str, Path]:
     """Scenario stem -> file, excluding flow write-ups and protocol examples."""
     return {
@@ -193,7 +206,7 @@ def registry_provisioned():
         return
     from .helpers import BARE_UUID_ROUTE_ID, REGISTRY_ROUTE_ID, REGISTRY_UPSTREAM_ID
 
-    base_url = os.getenv("E2E_OAGW_BASE_URL", "http://localhost:8086")
+    base_url = _base_url()
     headers = _oagw_auth_headers()
     urls = [
         f"{base_url}/oagw/v1/upstreams/{REGISTRY_UPSTREAM_ID}",
@@ -228,7 +241,7 @@ def registry_provisioned():
 @pytest.fixture
 def oagw_base_url():
     """OAGW service base URL."""
-    return os.getenv("E2E_OAGW_BASE_URL", "http://localhost:8086")
+    return _base_url()
 
 
 @pytest.fixture
@@ -348,7 +361,7 @@ def mock_upstream():
 @pytest.fixture(scope="session", autouse=True)
 def _check_oagw_reachable():
     """Skip all OAGW tests if the service is not reachable."""
-    url = os.getenv("E2E_OAGW_BASE_URL", "http://localhost:8086")
+    url = _base_url()
     try:
         resp = httpx.get(f"{url}/oagw/v1/upstreams", timeout=5.0)
         # Any response (even 401/403) means the service is up.
@@ -401,7 +414,7 @@ def _provision_credstore_secrets(_check_oagw_reachable):
     used owner-bound ``private``; the gateway lookup does not depend on the
     OAGW auth-config ``sharing`` label).
     """
-    base_url = os.getenv("E2E_OAGW_BASE_URL", "http://localhost:8086")
+    base_url = _base_url()
     token = os.getenv("E2E_AUTH_TOKEN", "e2e-token-tenant-a")
     headers = {
         "Authorization": f"Bearer {token}",

@@ -166,6 +166,12 @@ def _free_port() -> int:
 # Held open for the session so the OS lock lasts until the process exits.
 _port_claims: list[Any] = []
 
+# preferred port -> the port actually chosen. A caller can ask twice (a suite's
+# conftest at import, then `test_env`); returning the same choice keeps them in
+# agreement and avoids a second `flock` of a lock this process already holds,
+# which the OS would deny.
+_chosen_ports: dict[int, int] = {}
+
 
 def _claim_port(port: int) -> bool:
     """Atomically claim `port` for this process, so a concurrent run backs off.
@@ -191,39 +197,112 @@ def _choose_port(preferred: int) -> int:
     """Use the suite's port when it is free, else a free one.
 
     A single run keeps the port it has always used; a second suite started
-    alongside it gets an ephemeral port instead of colliding.
+    alongside it gets an ephemeral port instead of colliding. Idempotent: the
+    same `preferred` yields the same port for the life of the process.
     """
+    if preferred in _chosen_ports:
+        return _chosen_ports[preferred]
     if _port_is_free(preferred) and _claim_port(preferred):
+        _chosen_ports[preferred] = preferred
         return preferred
     port = _free_port()
     print(f"[orchestrator] Port {preferred} is in use; using free port {port}")
+    _chosen_ports[preferred] = port
     return port
 
 
-_BIND_ADDR_RE = re.compile(r'(bind_addr\s*:\s*"?[^"\s:]+:)(\d+)')
+_BIND_ADDR_RE = re.compile(r'(?m)^([ \t]*bind_addr[ \t]*:[ \t]*"?[^"\s:]+:)(\d+)')
+_API_GATEWAY_HEADER_RE = re.compile(r"(?m)^(?P<indent>[ \t]*)api-gateway[ \t]*:\r?$")
+
+
+def _block_span(config_text: str, header: re.Match) -> tuple[int, int]:
+    """Span from `header` to the end of the indented block it introduces."""
+    indent = len(header.group("indent"))
+    start = header.end()
+    end = len(config_text)
+    pos = start
+    for line in config_text[start:].splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            line_indent = len(line) - len(line.lstrip(" \t"))
+            if line_indent <= indent:
+                end = pos
+                break
+        pos += len(line)
+    return start, end
+
+
+def _api_gateway_block(config_text: str) -> tuple[int, int] | None:
+    """Span of the ``api-gateway`` gear's config block, or None.
+
+    The orchestrator moves only the gateway's own listener. A config can carry
+    more than one ``bind_addr`` (a separate health listener, another gear), and
+    those must keep the ports their config or ``config_patch`` gave them.
+    ``api-gateway`` also names a log target, so the block is recognised by the
+    ``bind_addr`` it holds, not by name alone.
+    """
+    for header in _API_GATEWAY_HEADER_RE.finditer(config_text):
+        start, end = _block_span(config_text, header)
+        if _BIND_ADDR_RE.search(config_text[start:end]):
+            return start, end
+    return None
+
+
+def _listener_span(config_text: str) -> tuple[int, int]:
+    """Where the server's own ``bind_addr`` lives.
+
+    Scoped to the ``api-gateway`` gear; a config without one is searched whole,
+    so the single ``bind_addr`` such a config may carry still moves.
+    """
+    return _api_gateway_block(config_text) or (0, len(config_text))
 
 
 def _apply_bind_addr(config_text: str, port: int) -> str:
-    """Point every ``bind_addr`` port at `port`, keeping its host.
+    """Point the gateway's listener at `port`, keeping its host.
 
-    Applied after the suite's `config_patch`, so a patch that already moved the
-    port is harmless: it is rewritten to the same value.
+    Only the first ``bind_addr`` of the gateway block is rewritten. Applied
+    before the suite's ``config_patch``, so a patch that deliberately sets a
+    different port is not overwritten.
     """
-    return _BIND_ADDR_RE.sub(lambda m: f"{m.group(1)}{port}", config_text)
+    start, end = _listener_span(config_text)
+    segment, count = _BIND_ADDR_RE.subn(
+        lambda m: f"{m.group(1)}{port}", config_text[start:end], count=1,
+    )
+    if count == 0:
+        return config_text
+    return config_text[:start] + segment + config_text[end:]
+
+
+def _bind_addr_port(config_text: str) -> int | None:
+    """The port the gateway's listener ended up on, or None when it has none."""
+    start, end = _listener_span(config_text)
+    match = _BIND_ADDR_RE.search(config_text[start:end])
+    return int(match.group(2)) if match else None
 
 
 def _prepare_config(env: GearTestEnv) -> Path:
-    """Load config, apply patches, write to temp file."""
+    """Load config, move the listener, apply patches, write to temp file."""
     config_src = env.config_path or DEFAULT_CONFIG
     if not config_src.exists():
         pytest.fail(f"Config not found: {config_src}")
 
     config_text = config_src.read_text()
 
+    # Move the listener before the patch runs so a patch that deliberately sets
+    # a different port keeps it.
+    config_text = _apply_bind_addr(config_text, env.port)
+
     if env.config_patch:
         config_text = env.config_patch(config_text, env)
 
-    config_text = _apply_bind_addr(config_text, env.port)
+    # Follow the port the listener actually ended up on: the health check, the
+    # log name and the published base URL must point at the server that starts.
+    # (Port 0 means "let the OS choose", which nothing here can poll, so it is
+    # left alone.)
+    effective_port = _bind_addr_port(config_text)
+    if effective_port and effective_port != env.port:
+        print(f"[orchestrator] Config moves the listener to port {effective_port}")
+        env.port = effective_port
 
     tmp = tempfile.NamedTemporaryFile(
         prefix="e2e-config-", suffix=".yaml", mode="w", delete=False,
@@ -248,6 +327,12 @@ def _start_server(binary: Path, config: Path, env: GearTestEnv) -> subprocess.Po
     log = _log_path(env)
     log_fh = open(log, "w")
     proc_env = {**os.environ, **env.env}
+    # `E2E_BASE_URL` points the tests at a server; this process starts its own,
+    # so a launcher-set value must not be inherited and mistaken for the
+    # server's own address. A suite that wants the server to see it can pass it
+    # through `env.env`.
+    if "E2E_BASE_URL" not in env.env:
+        proc_env.pop("E2E_BASE_URL", None)
 
     proc = subprocess.Popen(
         [str(binary), "--config", str(config), "run"],
@@ -295,7 +380,7 @@ def _wait_healthy(env: GearTestEnv) -> None:
 def test_env(gear_test_env: GearTestEnv):
     """Orchestrate the full server lifecycle for a test gear.
 
-    0. Pick a port and publish it as E2E_BASE_URL
+    0. Pick a port
     1. Start sidecars (so ports are known)
     2. Prepare config (port + sidecar ports injected via config_patch)
     3. Resolve binary (from E2E_BINARY or PATH)
@@ -306,39 +391,43 @@ def test_env(gear_test_env: GearTestEnv):
     """
     env = gear_test_env
 
-    # 0. Pick the port — the configured one, or a free one when it is taken —
-    #    and publish it so fixtures that read E2E_BASE_URL see this server.
+    # 0. Pick the port — the configured one, or a free one when it is taken.
+    #    The port travels on `RunningTestEnv.base_url`; it is deliberately not
+    #    written to `E2E_BASE_URL`, which would redirect the whole process (and
+    #    a launcher-set value would be lost) instead of just this session.
     env.port = _choose_port(env.port)
-    os.environ["E2E_BASE_URL"] = f"http://localhost:{env.port}"
 
-    # 1. Start sidecars
     sidecar_handles: dict[str, Any] = {}
-    for sc in env.sidecars:
-        sc.start()
-        sidecar_handles[sc.name] = sc
+    started: list[Any] = []
+    try:
+        # 1. Start sidecars
+        for sc in env.sidecars:
+            sc.start()
+            started.append(sc)
+            sidecar_handles[sc.name] = sc
 
-    # 2. Prepare config
-    config_path = _prepare_config(env)
+        # 2. Prepare config (a patch may move the listener off the chosen port)
+        config_path = _prepare_config(env)
 
-    # 3. Resolve binary
-    binary_path = _resolve_binary(env)
+        # 3. Resolve binary
+        binary_path = _resolve_binary(env)
 
-    # 4. Start server
-    proc = _start_server(binary_path, config_path, env)
+        # 4. Start server
+        proc = _start_server(binary_path, config_path, env)
 
-    # 5. Health check
-    _wait_healthy(env)
+        # 5. Health check
+        _wait_healthy(env)
 
-    yield RunningTestEnv(
-        base_url=f"http://localhost:{env.port}",
-        env=env,
-        sidecars=sidecar_handles,
-    )
-
-    # 6. Teardown — only kill OUR server, not the shared CI server
-    _stop_own_server()
-    for sc in reversed(env.sidecars):
-        sc.stop()
+        yield RunningTestEnv(
+            base_url=f"http://localhost:{env.port}",
+            env=env,
+            sidecars=sidecar_handles,
+        )
+    finally:
+        # 6. Teardown — only kill OUR server, not the shared CI server
+        _stop_own_server()
+        for sc in reversed(started):
+            sc.stop()
 
 
 @pytest.fixture(scope="session")

@@ -22,52 +22,31 @@ from .mock_provider.server import MockProviderServer, DummyMockProvider
 
 # ── Constants ─────────────────────────────────────────────────────────────
 
+# The port the orchestrator is asked for. Chosen here, at conftest import,
+# because test modules build their request URLs from the module-level constants
+# below during import — before the session fixtures run. `_choose_port` is
+# idempotent, so `gear_test_env` / `test_env` get this same port (or the same
+# fallback) when they start the server.
+SUITE_PORT = 8087
 
-def _published_base_url() -> str:
+
+def _resolve_base_url() -> str:
     """The base URL of the server this run talks to.
 
-    The orchestrator picks the port — this suite's configured one, or a free
-    one when that is already taken — and publishes it as ``E2E_BASE_URL``
-    before the server starts. Resolve it when a request is built, not at
-    import: test modules import ``API_PREFIX`` during collection, before the
-    orchestrator has chosen the port, so a plain module-level string would
-    keep the pre-run default and miss a fallback port.
+    ``BASE_URL`` keeps working as a manual override (point the suite at a
+    server of your own). Otherwise the orchestrator's port choice is made now,
+    so the plain strings below follow a fallback port too.
     """
-    url = os.environ.get("E2E_BASE_URL") or os.environ.get("BASE_URL")
-    return (url or "http://127.0.0.1:8087").rstrip("/")
+    url = os.environ.get("BASE_URL")
+    if url:
+        return url.rstrip("/")
+    from lib.orchestrator import _choose_port
+
+    return f"http://127.0.0.1:{_choose_port(SUITE_PORT)}"
 
 
-class _HarnessUrl:
-    """A URL string that follows ``E2E_BASE_URL`` at use time.
-
-    Tests build every request URL from ``API_PREFIX`` (an f-string or a
-    concatenation), so the two operations they need — ``__format__`` and
-    ``__add__`` — resolve the published port on each call.
-    """
-
-    __slots__ = ("_path",)
-
-    def __init__(self, path: str = "") -> None:
-        self._path = path
-
-    def _value(self) -> str:
-        return _published_base_url() + self._path
-
-    def __str__(self) -> str:
-        return self._value()
-
-    def __format__(self, spec: str) -> str:
-        return format(self._value(), spec)
-
-    def __add__(self, other: str) -> str:
-        return self._value() + other
-
-    def __repr__(self) -> str:
-        return f"<E2E URL resolving at use: {self._value()}>"
-
-
-BASE_URL = _HarnessUrl()
-API_PREFIX = _HarnessUrl("/cf/mini-chat/v1")
+BASE_URL = _resolve_base_url()
+API_PREFIX = f"{BASE_URL}/cf/mini-chat/v1"
 
 # NOTE: model_id is unique across providers in this test catalog by convention,
 # not by system design. The production model policy plugin could map the same
@@ -1185,7 +1164,7 @@ def gear_test_env(request):
         # Binary resolved from E2E_BINARY env var, or found in PATH/target.
         config_path=MODULE_DIR / "config" / "base.yaml",
         config_patch=_patch_mini_chat_config,
-        port=8087,
+        port=SUITE_PORT,
         health_path="/cf/readyz",
         # 90 s predates the shared budget; kept so this suite does not get less time.
         health_timeout=max(90, SERVER_STARTUP_TIMEOUT_SECS),

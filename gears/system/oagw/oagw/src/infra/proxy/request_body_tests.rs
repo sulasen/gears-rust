@@ -220,3 +220,65 @@ async fn the_buffer_for_a_declared_length_starts_small() {
         ("content-length", field::INVALID_CONTENT_LENGTH)
     );
 }
+
+/// The caller may still be writing when the limit is breached. The rest of
+/// its body is read and discarded before the 413 is yielded: closing with it
+/// unread makes the close a reset that can lose the response.
+#[tokio::test]
+async fn an_over_limit_body_is_drained_before_the_413() {
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&read);
+    let source = futures_util::stream::iter([
+        Ok(Bytes::from_static(&[b'x'; 16])),
+        Ok(Bytes::from_static(&[b'y'; 16])),
+    ])
+    .inspect(move |_| {
+        counter.fetch_add(1, Ordering::Relaxed);
+    });
+    let state = Arc::new(StreamedBodyState::default());
+    let items: Vec<_> = limit_body_stream(Box::pin(source), 8, None, Arc::clone(&state))
+        .collect()
+        .await;
+    assert_eq!(
+        read.load(Ordering::Relaxed),
+        2,
+        "the rest of the caller's body was drained"
+    );
+    assert_eq!(items.len(), 1, "one terminal error");
+    assert!(items[0].is_err());
+    assert!(matches!(
+        state.failure(8, URI),
+        Some(DomainError::PayloadTooLarge { .. })
+    ));
+}
+
+/// A caller that keeps sending past the bounds does not pin the request: the
+/// drain stops at its byte budget instead of following the body forever.
+#[tokio::test(start_paused = true)]
+async fn draining_an_over_limit_body_is_bounded() {
+    const CHUNK: usize = 4096;
+    let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&read);
+    let source = futures_util::stream::repeat_with(|| Ok(Bytes::from(vec![b'z'; CHUNK]))).inspect(
+        move |_| {
+            counter.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    let state = Arc::new(StreamedBodyState::default());
+    let items: Vec<_> = limit_body_stream(Box::pin(source), 8, None, state)
+        .collect()
+        .await;
+    assert_eq!(items.len(), 1);
+    assert!(items[0].is_err());
+    // Everything but the chunk that breached the limit was drained, and no
+    // more than the budget was read past it.
+    let drained = read.load(Ordering::Relaxed) - 1;
+    assert!(
+        drained * CHUNK <= STREAMED_BODY_DRAIN_LIMIT,
+        "{drained} chunks drained"
+    );
+    assert!(
+        drained >= STREAMED_BODY_DRAIN_LIMIT / CHUNK,
+        "drained only {drained} chunks"
+    );
+}

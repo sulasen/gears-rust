@@ -1,0 +1,189 @@
+# E2E configuration for the Construct gear.
+#
+# Used by `make e2e-local SUITE=construct`, which builds a dedicated binary
+# (`construct` + the static platform plugins) and starts a PostgreSQL container
+# with pgvector for graph storage. NOT part of config/e2e-features.txt or the
+# shared `make e2e-local` run: Construct declares graph storage as a `deps`
+# gear, and graph storage is PostgreSQL-only (`CREATE EXTENSION vector` in its
+# first migration), so the gear cannot boot on the shared SQLite-backed server.
+#
+# `__E2E_GRAPH_PORT__` is substituted with the container's mapped host port by
+# testing/e2e/suites/construct/conftest.py before the server starts.
+#
+# Construct's own tables (subject settings, schemas, record identities, review
+# requests) live in SQLite, as the shared config has them; only the profile
+# graph is PostgreSQL.
+database:
+  servers:
+    sqlite_construct_e2e:
+      engine: "sqlite"
+      params:
+        WAL: "true"
+        synchronous: "NORMAL"
+        busy_timeout: "5000"
+      pool:
+        max_conns: 5
+        acquire_timeout: "30s"
+    # Graph storage's database: PostgreSQL with the pgvector extension.
+    pg_graph:
+      engine: "postgres"
+      host: "127.0.0.1"
+      port: __E2E_GRAPH_PORT__
+      user: "postgres"
+      password: "graph"
+
+server:
+  # conftest.py replaces it with a temporary home (APP__SERVER__HOME_DIR).
+  home_dir: "~/.cf-gears"
+
+logging:
+  default:
+    console_level: info
+    file: "logs/cf-gears-e2e-construct.log"
+    file_level: info
+    max_age_days: 7
+
+gears:
+  api-gateway:
+    config:
+      bind_addr: "127.0.0.1:8092"
+      enable_docs: true
+      cors_enabled: false
+      auth_disabled: false
+      require_auth_by_default: true
+      openapi:
+        title: "CF/Gears Construct E2E"
+        version: "0.1.0"
+        description: "Construct E2E server"
+      defaults:
+        body_limit_bytes: 64000000
+
+  types-registry:
+    # The authz plugin's `gts_publication` needs a database-backed registry at
+    # boot; Construct resolves record types through the same registry.
+    database:
+      server: "sqlite_construct_e2e"
+      file: "types_registry.db"
+    config: {}
+
+  tenant-resolver:
+    config:
+      vendor: "constructorfabric"
+
+  # Two sibling tenants under one root: neither is an ancestor of the other.
+  static-tr-plugin:
+    config:
+      vendor: "constructorfabric"
+      priority: 20
+      tenants:
+        - id: "c0000000-0000-4000-8000-000000000000"
+          name: "e2e-construct-root"
+          parent_id: null
+          status: active
+        - id: "c0000000-0000-4000-8000-00000000000a"
+          name: "e2e-construct-tenant-a"
+          parent_id: "c0000000-0000-4000-8000-000000000000"
+          status: active
+        - id: "c0000000-0000-4000-8000-00000000000b"
+          name: "e2e-construct-tenant-b"
+          parent_id: "c0000000-0000-4000-8000-000000000000"
+          status: active
+
+  authn-resolver:
+    config:
+      vendor: "constructorfabric"
+
+  # One user per tenant. Subject A owns the profile the owner-only tests read;
+  # subject B belongs to the other tenant and is the "another subject" of the
+  # access-control refusals.
+  static-authn-plugin:
+    config:
+      vendor: "constructorfabric"
+      priority: 100
+      mode: static_tokens
+      tokens:
+        - token: "e2e-construct-token-a"
+          identity:
+            subject_id: "c0000000-0000-4000-8000-0000000000a1"
+            subject_tenant_id: "c0000000-0000-4000-8000-00000000000a"
+            subject_type: "gts.cf.core.security.subject_user.v1~"
+            token_scopes: ["*"]
+        - token: "e2e-construct-token-b"
+          identity:
+            subject_id: "c0000000-0000-4000-8000-0000000000b1"
+            subject_tenant_id: "c0000000-0000-4000-8000-00000000000b"
+            subject_type: "gts.cf.core.security.subject_user.v1~"
+            token_scopes: ["*"]
+
+  authz-resolver:
+    config:
+      vendor: "constructorfabric"
+
+  static-authz-plugin:
+    config:
+      vendor: "constructorfabric"
+      priority: 100
+
+  # Construct's deletion job elects its leader on the platform cluster gear,
+  # over grpc-hub. The standalone cache plugin serves the single-process
+  # `construct` profile; the socket path is this suite's own so a concurrent
+  # run of another suite cannot share it.
+  grpc-hub:
+    config:
+      listen_addr: "uds:///tmp/cf-gears-grpc-construct-e2e"
+
+  cluster:
+    config:
+      profiles:
+        construct:
+          cache:
+            provider: standalone
+
+  # Gears the example server links even without their own feature. Each needs
+  # its database at init; none is exercised here.
+  credstore:
+    database:
+      server: "sqlite_construct_e2e"
+      file: "credstore.db"
+    config:
+      vendor: "constructorfabric"
+
+  resource-group:
+    database:
+      server: "sqlite_construct_e2e"
+      file: "resource_group.db"
+    config: {}
+
+  simple-user-settings:
+    database:
+      server: "sqlite_construct_e2e"
+      file: "settings.db"
+    config: {}
+
+  file-parser:
+    config:
+      allowed_local_base_dir: /tmp
+
+  # Graph storage: PostgreSQL with pgvector, the fake embedding provider
+  # (deterministic, no model artifact), as `make openapi GEAR=construct` boots
+  # it.
+  graph-storage:
+    database:
+      server: "pg_graph"
+      dbname: "graph_storage"
+    config:
+      embedding_dimension: 384
+      embedding_provider: fake
+
+  # Construct. The processing identity is the service account the profile read
+  # and the subject's own facts read through; a processing identity and its
+  # category check only work together. No model is configured, so received
+  # records are dropped after intake instead of being planned — enough for the
+  # intake refusals this suite checks.
+  construct:
+    database:
+      server: "sqlite_construct_e2e"
+      file: "construct.db"
+    config:
+      processing_identity: "c0c0c0c0-0000-4000-8000-0000000000e1"
+      profile_category_check: one_call

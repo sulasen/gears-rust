@@ -28,7 +28,17 @@ oagw = ["dep:api_egress"]
 oagw-embedded = ["oagw", "api_egress/cluster", "dep:cluster", "grpc-hub"]
 credstore = ["dep:credstore"]
 graph-storage = ["dep:graph-storage"]
-construct = ["dep:construct", "graph-storage"]
+# Construct's deletion job elects its leader on the platform cluster gear, and
+# it consumes cluster through cluster-sdk, so a host that runs Construct links
+# cluster beside it (with grpc-hub, which cluster requires, and the standalone
+# cache plugin the single-process profiles resolve to).
+construct = [
+    "dep:construct",
+    "graph-storage",
+    "dep:cluster",
+    "grpc-hub",
+    "dep:standalone-cluster-plugin",
+]
 settings-service = ["dep:settings_service", "credstore"]
 # Demo contributor: sample declarations registered through the SDK at init.
 # FIPS-140-3: TLS and toolkit_security::crypto use the OS crypto module (Linux: AWS-LC FIPS, macOS: corecrypto, Windows: CNG).

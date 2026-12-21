@@ -1,0 +1,38 @@
+suite: bss-products
+# The SKU registry in a server of its own, or in the shared one. `bss-pricing`
+# links `bss-products` (`apps/cf-gears-example-server/Cargo.toml`), so the shared
+# `make e2e-local` build already carries the gear; a focused run names it
+# directly. Products needs only its database and the platform resolvers, so the
+# static plugin set is the whole rest of the manifest.
+features:
+  - bss-products
+  - static-tenants
+  - static-authn
+  - static-authz
+launcher: e2e-launcher
+config_gears:
+  - bss-products
+env:
+  # An isolated data root: a focused run must never read or write a developer's
+  # `~/.cf-gears`, whose products database may predate the current migrations.
+  APP__SERVER__HOME_DIR: "{root}/target/e2e-home-{suite_key}"
+# The registry migrations are edited in place until production: start empty.
+clean_home: true
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/bss/products/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-bss-products-fr-sku-define
+  - cpt-cf-bss-products-fr-sku-lifecycle
+  - cpt-cf-bss-products-fr-sku-versions
+  - cpt-cf-bss-products-fr-sku-metering
+  - cpt-cf-bss-products-fr-category-flat
+  - cpt-cf-bss-products-fr-approval-units
+  - cpt-cf-bss-products-nfr-authz
+  - cpt-cf-bss-products-nfr-tenant-isolation
+  status: assigned

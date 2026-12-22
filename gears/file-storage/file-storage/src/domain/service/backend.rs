@@ -181,7 +181,10 @@ impl FileService {
 
     /// `GET /storages/{id}`.
     pub fn get_backend(&self, id: &str) -> Result<(String, BackendCapabilities), DomainError> {
-        let b = self.backends.get(id)?;
+        let b = self.backends.get(id).map_err(|e| match e {
+            DomainError::UnknownBackend { .. } => DomainError::storage_not_found(id),
+            other => other,
+        })?;
         Ok((b.id().to_owned(), b.capabilities()))
     }
 }

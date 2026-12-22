@@ -64,6 +64,10 @@ pub enum DomainError {
     #[error("Unknown storage backend: '{backend_id}'")]
     UnknownBackend { backend_id: String },
 
+    /// 404 — a discovery lookup for a backend id that is not configured.
+    #[error("Storage backend not found: '{id}'")]
+    StorageNotFound { id: String },
+
     #[error("Signed-URL token rejected: {reason}")]
     TokenInvalid { reason: String },
 
@@ -212,6 +216,10 @@ impl DomainError {
         Self::UnknownBackend {
             backend_id: backend_id.into(),
         }
+    }
+
+    pub fn storage_not_found(id: impl Into<String>) -> Self {
+        Self::StorageNotFound { id: id.into() }
     }
 
     pub fn token_invalid(reason: impl Into<String>) -> Self {

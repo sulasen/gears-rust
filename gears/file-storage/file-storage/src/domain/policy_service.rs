@@ -52,6 +52,14 @@ impl PolicyService {
         policy_scope: PolicyScope,
         scope_owner_id: Option<Uuid>,
     ) -> Result<Option<StoredPolicy>, DomainError> {
+        // A `user`-scope policy is always stored and read under a concrete owner; without one
+        // the read would silently fall back to tenant scope.
+        if matches!(policy_scope, PolicyScope::User) && scope_owner_id.is_none() {
+            return Err(DomainError::validation(
+                "scope_owner_id",
+                "user-scope policy requires a scope_owner_id",
+            ));
+        }
         let scope = self
             .authorize_scope_owner(ctx, actions::READ, scope_owner_id)
             .await?;

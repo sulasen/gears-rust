@@ -158,6 +158,36 @@ async fn post_create(h: &Harness, owner_id: Uuid, extra: &Value) -> axum::respon
         .expect("dispatch")
 }
 
+/// `POST /files` accepts both the current key → value object and the legacy `[{key, value}]`
+/// array wire forms of `custom_metadata`, folding both into the same stored entries.
+#[tokio::test]
+async fn create_accepts_legacy_and_object_custom_metadata() {
+    let h = build_harness().await;
+    let owner = h.subject.subject_id();
+    for (label, wire) in [
+        ("object", json!({ "team": "alpha" })),
+        ("legacy array", json!([{ "key": "team", "value": "alpha" }])),
+    ] {
+        let resp = post_create(&h, owner, &json!({ "custom_metadata": wire })).await;
+        assert_eq!(resp.status(), StatusCode::CREATED, "{label}");
+        let body = body_json(resp).await;
+        let file_id =
+            Uuid::parse_str(body["file_id"].as_str().expect("file_id")).expect("parse file_id");
+        let (_, meta) = h
+            .stack
+            .svc
+            .get_file_with_metadata(&h.subject, file_id)
+            .await
+            .expect("read back");
+        assert_eq!(meta.len(), 1, "{label}");
+        assert_eq!(
+            (meta[0].key.as_str(), meta[0].value.as_str()),
+            ("team", "alpha"),
+            "{label}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn create_file_multipart_intent_bind_auto_plans_multipart_response() {
     let h = build_harness().await;

@@ -90,6 +90,14 @@ section keeps only the behavior the schema does not express.
   bind the first content — see the `X-FS-Bound` contract and the `complete` `bind_state` field below; `bind:
   "manual"` keeps the staged flow (explicit `bind`, see "Upload, bind, and the conflict retry" below).
 - `POST /files/{id}/versions` takes **no** request body and does **not** read `If-Match`.
+- **`custom_metadata` wire shape.** On `POST /files` and in every file body (`GET /files/{id}`, the `bind`, `PATCH`,
+  and `transfer` responses, and each `GET /files` item) it is a JSON object mapping each key to its string value
+  (`{"team": "alpha"}`), not a `[{ "key": ..., "value": ... }]` array. `POST /files` also accepts the legacy array
+  form and folds it into the object, so a client written against the previous schema keeps working;
+  `PATCH /files/{id}` stays a JSON merge patch over the object (a `null` value deletes that key).
+- **File bodies and content metadata.** `GET /files/{id}` and the mutation responses (`bind`, `PATCH`, `transfer`)
+  carry `size` and `mime_type` of the current content version whenever content is bound; both are absent on a file
+  that has no bound content yet.
 - **Listing files.** `GET /files` **requires** both `owner_kind` and `owner_id` query params (`400` if either is
   missing/invalid). A caller listing with `(owner_kind, owner_id)` equal to the caller's own kind and subject id
   proceeds under the ordinary `READ` grant; **any other pair** additionally requires the caller's `ADMIN_POLICY`
@@ -148,11 +156,13 @@ section keeps only the behavior the schema does not express.
   opposite direction is built from the row next to the request's cursor, which the cut never removes. A client that
   follows the cursor of its own direction resumes with no gap and no duplicate, and needs no special case.
 - `GET /files/{id}/download-url` pins the current `content_id` by default; `?version_id=<v>` pins a specific
-  version. `GET /files/{id}` supports `If-None-Match` → `304` (see "Conditional headers").
+  version. `GET /files/{id}` supports `If-None-Match` → `304` and `If-Match` (a concrete non-match → `400`) (see
+  "Conditional headers").
 - Restoring a prior version is `POST /files/{id}/bind` with that `version_id` (a pointer swap, no re-upload). Bind
   semantics (`If-Match` / ETag) are in "Conditional headers" and "Upload, bind, and the conflict retry".
 - `DELETE /files/{id}/versions/{version_id}` cannot delete the file's current version (`409`, "bind another version
-  first"); deleting the file's only version instead deletes the whole file.
+  first") — even when it is the file's only version; delete the file with `DELETE /files/{id}` instead. Deleting a
+  non-current only version deletes the whole file.
 
 ## Cursor pagination
 
@@ -718,7 +728,9 @@ avoid leaving this unswept sibling behind.
 
 - `If-Match`: required on `DELETE`, and on **bind** (`POST /files/{id}/bind`) whenever it rebinds already-bound
   content — it may be omitted only on the first bind of a file that has no content yet (omitting it on a rebind is
-  a `400`, "If-Match is required to rebind already-bound content"). Mismatch → `400 Bad Request` on the
+  a `400`, "If-Match is required to rebind already-bound content"). **Optional** on `GET /files/{id}` (metadata
+  read): its value is `*` or a comma-separated list of entity-tags, satisfied when any member equals the current
+  content ETag; a concrete value that does not match is a `400`. Mismatch → `400 Bad Request` on the
   control plane (`FailedPrecondition` collapses to `400` on this platform — see "Status code summary" below). The
   sidecar's data-plane `PUT` does not check `If-Match` at all — it only streams bytes and calls finalize; conditional
   concurrency on content is enforced solely by the control-plane `bind` handler.
@@ -816,7 +828,8 @@ access or carry substantially more per-request state in the token than it does t
   `owner_kind`/`owner_id`, or `GET /policy?scope=user` missing `scope_owner_id`); an unsupported, misspelled or
   duplicated query parameter on a listing, or `limit=0` (see [Cursor pagination](#cursor-pagination)); an
   `exact_size` upload whose final length is short, or an undersized multipart part (sidecar, `PUT`); a content hash
-  mismatch against the `expected_hash` claim (sidecar, `PUT`); a malformed/wrong-length `hash_hex` on the `D1`/`D2`
+  mismatch against the `expected_hash` claim (sidecar, `PUT`); a
+  malformed/wrong-length `hash_hex` on the `D1`/`D2`
   callbacks, or a reported multipart-part `size` that does not match the token's claim (control plane); a retention
   rule failing semantic validation (all three predicates absent, a zero-day age/inactivity field, or a missing
   `scope_target_id` for `user`/`file` scope); the declared file size exceeds
@@ -843,7 +856,8 @@ access or carry substantially more per-request state in the token than it does t
 - `409 Conflict` — includes, per handler (each via `DomainError::Conflict` → `aborted`):
   - `bind`: the target `version_id`'s upload has not been finalized yet.
   - `delete_version` (`DELETE /files/{id}/versions/{version_id}`): attempting to delete the file's current version
-    (bind another version first).
+    (bind another version first, or delete the file with `DELETE /files/{id}` — this applies even when it is the
+    only version).
   - `migrate` (`POST /files/{id}/migrate`): the version is not yet finalized, a destination path already claimed by a concurrently-committed
     migration, or a concurrent migration to a different target already won the CAS race.
   - multipart `complete`/`abort`: the session is not `in_progress` (e.g. completing an already-aborted upload), one
@@ -907,10 +921,12 @@ access or carry substantially more per-request state in the token than it does t
   `check_quota_bytes` are a permissive no-op and this `429` cause cannot currently occur. See
   [operations.md](./operations.md#storage-quota-not-enforced).
 - `502 Bad Gateway` — the sidecar's own response to the client when its finalize or report-part callback to the
-  control plane fails (transport error after retries, or the control plane rejects the callback with a 4xx/5xx —
-  including a content-policy rejection of the just-uploaded bytes; the control plane's `detail` is preserved and the
-  stored object is kept, never deleted). On a replayed `PUT`, only a control-plane `400` is reported as `409`
-  instead; every other status stays `502`. This
+  control plane fails (transport error after retries, or the control plane rejects the callback with a 4xx/5xx). A
+  control-plane `400` on a creating `PUT` — a content-policy rejection of the just-uploaded bytes — relays its
+  `detail`; every other status relays only opaque text (`finalize failed` / `report failed`). The stored object is
+  kept, never deleted, with one exception: that control-plane `400` on the finalize of a `PUT` that created the object deletes
+  the created object best-effort so a corrected retry can succeed. On a replayed `PUT`, only a control-plane `400`
+  is reported as `409` instead; every other status stays `502`. Apart from the `400`-on-create exception, a `502`
   is a **retry signal**: the callback failure does not mean the bytes failed to land — see "Data-plane callbacks"
   above (`FS_SIDECAR_FINALIZE_TIMEOUT_SECS`/`FS_SIDECAR_FINALIZE_CONNECT_TIMEOUT_SECS`) for the retry/timeout
   configuration and the decision between `200`, `409`, and `502` on a replayed `PUT`.

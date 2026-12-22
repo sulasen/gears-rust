@@ -30,14 +30,20 @@
 //!
 //! After a successful single-part `PUT` the sidecar posts a finalize callback to
 //! `POST {control_url}/api/file-storage/v1/files/{file_id}/versions/{version_id}/finalize`
-//! with the signed token and the size and SHA-256 it measured while streaming. It answers
-//! `200 OK` only if the callback succeeds; otherwise `502 Bad Gateway`. The control plane's
-//! bind outcome is echoed on the `200` (`X-FS-Bound` + `ETag` / `X-FS-Current-ETag`).
+//! with the signed token and the size and SHA-256 it measured while streaming. On a creating
+//! `PUT` every control-plane `4xx`/`5xx` becomes `502 Bad Gateway` (a `400`'s detail is
+//! preserved; every other status stays opaque); a
+//! control-plane `400` (the content was rejected) also deletes the object this request created
+//! best-effort, so a corrected retry can succeed. A replay of an already-published object turns a
+//! control-plane `400` into `409`. The control plane's bind outcome is echoed on the `200`
+//! (`X-FS-Bound` + `ETag` /
+//! `X-FS-Current-ETag`).
 //!
 //! The blob is published create-exclusive and never overwritten. A retry finds the object
-//! already there (`created: false`) and still calls finalize: `200` on success, `409` if the
-//! control plane rejects it, `502` on transport failure or 5xx. With no control plane a replay
-//! gets `409` (nothing can confirm it matches); a first upload stays `200`.
+//! already there (`created: false`) and still calls finalize: `200` on success, `409` when the
+//! control plane's `400` rejects the already-published bytes, `502` on any other rejection or a
+//! transport failure. With no control plane a replay gets `409` (nothing can confirm it
+//! matches); a first upload stays `200`.
 
 use std::borrow::Cow;
 use std::net::SocketAddr;
@@ -228,7 +234,9 @@ fn build_router(state: SidecarState, max_body_bytes: usize) -> Router {
         )
         .route(
             "/api/file-storage-data/v1/download/{file_id}/{version_id}",
-            get(download),
+            // `put` is routed to the same handler so a download token replayed as a write is
+            // rejected by the token's operation/method binding (`403`), not by an HTTP `405`.
+            get(download).put(download),
         )
         // The control plane mints one `multipart_part` token per part.
         .route(
@@ -309,16 +317,34 @@ async fn readyz(State(state): State<SidecarState>) -> Response {
 }
 
 /// Extract the token from the `fs-token` query param or the `X-FS-Token` header.
-fn extract_token(q: &TokenQuery, headers: &HeaderMap) -> Option<String> {
-    q.fs_token
-        .as_ref()
-        .map(|s| s.expose().to_owned())
-        .or_else(|| {
-            headers
-                .get("x-fs-token")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned)
-        })
+///
+/// Both carriers are accepted, but if both are present they must agree: two different tokens
+/// are a malformed request (`400`), never a silent "query wins".
+fn extract_token(q: &TokenQuery, headers: &HeaderMap) -> Result<Option<String>, &'static str> {
+    let query = q.fs_token.as_ref().map(|s| s.expose().to_owned());
+    let header = headers
+        .get("x-fs-token")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    match (query, header) {
+        (Some(query), Some(header)) if query != header => Err("conflicting fs-token carriers"),
+        (Some(query), _) => Ok(Some(query)),
+        (None, Some(header)) => Ok(Some(header)),
+        (None, None) => Ok(None),
+    }
+}
+
+/// Resolve the request's token, returning the status/body to answer when it is missing (`401`)
+/// or the two carriers disagree (`400`).
+fn token_or_response(
+    q: &TokenQuery,
+    headers: &HeaderMap,
+) -> Result<String, (StatusCode, &'static str)> {
+    match extract_token(q, headers) {
+        Ok(Some(token)) => Ok(token),
+        Ok(None) => Err((StatusCode::UNAUTHORIZED, "missing fs-token")),
+        Err(reason) => Err((StatusCode::BAD_REQUEST, reason)),
+    }
 }
 
 /// `PUT` upload: verifies the token (op=PUT) and streams the body to the backend.
@@ -333,23 +359,32 @@ fn extract_token(q: &TokenQuery, headers: &HeaderMap) -> Option<String> {
 /// `created: false` means an earlier PUT with the same token already published the object
 /// (left untouched). The stored object is then read back and hashed, and finalize is called
 /// with this attempt's size/hash only if the stored bytes are this attempt's bytes. Different
-/// stored bytes, a control-plane rejection (4xx) or no control plane give `409` (this PUT took
-/// no effect); a failed read-back gives `500`; transport failure or 5xx gives `502`.
+/// stored bytes or no control plane give `409`; a control-plane `400` on the replay is also
+/// `409` (`content already published`); a failed read-back gives `500`; any other control-plane
+/// rejection or a transport failure gives `502`. A control-plane `400` on the creating `PUT`
+/// itself is also `502`, but the object this request created is deleted best-effort so a
+/// corrected retry can succeed (see `finalize_rejection_response`).
 async fn upload(
     State(state): State<SidecarState>,
     Path((file_id, version_id)): Path<(Uuid, Uuid)>,
+    method: axum::http::Method,
     Query(q): Query<TokenQuery>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let Some(token) = extract_token(&q, &headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing fs-token").into_response();
+    let token = match token_or_response(&q, &headers) {
+        Ok(token) => token,
+        Err((status, body)) => return (status, body).into_response(),
     };
     let claims = match state.verifier.verify(&token, OffsetDateTime::now_utc()) {
         Ok(c) => c,
         Err(e) => return (StatusCode::FORBIDDEN, e.to_string()).into_response(),
     };
-    if claims.op != Op::Put || claims.file_id != file_id || claims.version_id != version_id {
+    if method != axum::http::Method::PUT
+        || claims.op != Op::Put
+        || claims.file_id != file_id
+        || claims.version_id != version_id
+    {
         return (
             StatusCode::FORBIDDEN,
             "token does not authorize this operation",
@@ -434,16 +469,17 @@ async fn upload(
     }
 }
 
-/// Client response for a failed finalize.
+/// Client response for a failed finalize (see `docs/operations.md`).
 ///
-/// - `400` (the control plane rejected the content): this request created the object, so it is
-///   deleted best-effort and the client gets `400` with the control plane's message; a corrected
-///   retry then succeeds. On a replay the object is already published, so it is `409`.
-/// - `404` (the version was deleted concurrently) with `created`: the object is deleted and the
-///   client gets `404`.
-/// - Any other status (`401`/`403`/`408`/`429`/`5xx`, transport): `502`, the object is kept
-///   (another sidecar may already have finalized it, e.g. during secret rotation), and a replay
-///   is never turned into `409`.
+/// A control-plane `400` — the content was rejected: size against policy, MIME, the
+/// stored-object check — on the `PUT` that created the object is relayed as the sidecar's `502`,
+/// carrying the control plane's `detail`, and the created object is deleted best-effort: keeping
+/// it would turn every corrected retry into a replay of the rejected bytes (`409`), so the retry
+/// could never succeed. On a replay the bytes are already published, so a `400` is
+/// `409 content already published`. Every other rejection (a `404` for a concurrently deleted
+/// version, `401`/`403`/`408`/`429`, any `5xx`, a transport failure) is also the sidecar's `502`
+/// and the object is kept (another sidecar may already have finalized it, and a same-bytes retry
+/// is safe).
 async fn finalize_rejection_response(
     backend: &dyn StorageBackend,
     claims: &Claims,
@@ -458,11 +494,7 @@ async fn finalize_rejection_response(
             .into_response(),
         Some(StatusCode::BAD_REQUEST) => {
             delete_created_object(backend, claims, "control plane rejected the upload").await;
-            (StatusCode::BAD_REQUEST, rejection.body).into_response()
-        }
-        Some(StatusCode::NOT_FOUND) if created => {
-            delete_created_object(backend, claims, "version no longer exists").await;
-            (StatusCode::NOT_FOUND, "version not found").into_response()
+            rejection.into_response()
         }
         _ => rejection.into_response(),
     }
@@ -587,7 +619,7 @@ struct FinalizeEcho {
     current_etag: Option<String>,
 }
 
-/// Cap on the control plane's `400` body relayed to the client.
+/// Cap on the control plane's rejection detail relayed to the client.
 const FINALIZE_REJECTION_BODY_MAX: usize = 1024;
 
 fn truncate_utf8(mut s: String, max: usize) -> String {
@@ -637,9 +669,9 @@ async fn interpret_finalize_response(
         body = %body_text,
         "control-plane finalize callback returned error"
     );
-    // The control plane's raw error stays in the log, except a `400`: it is the control plane
-    // judging the content (policy size, MIME, uploaded-object check) whose message is
-    // client-actionable and relayed by `upload` (capped). Every other status stays opaque.
+    // A `400` is the control plane judging the content (size against policy, MIME, the
+    // stored-object check): its `detail` is client-actionable and relayed (capped). Every other
+    // status stays opaque so an authorization or internal failure leaks no control-plane text.
     let body = if status == StatusCode::BAD_REQUEST {
         Cow::Owned(truncate_utf8(
             rejection_detail(&body_text),
@@ -1075,12 +1107,14 @@ async fn write_multipart_part_offset_object(
 async fn upload_multipart_part(
     State(state): State<SidecarState>,
     Path((file_id, version_id, part_number)): Path<(Uuid, Uuid, u32)>,
+    method: axum::http::Method,
     Query(q): Query<TokenQuery>,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let Some(token) = extract_token(&q, &headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing fs-token").into_response();
+    let token = match token_or_response(&q, &headers) {
+        Ok(token) => token,
+        Err((status, body)) => return (status, body).into_response(),
     };
     let claims = match state
         .verifier
@@ -1090,7 +1124,8 @@ async fn upload_multipart_part(
         Err(e) => return (StatusCode::FORBIDDEN, e.to_string()).into_response(),
     };
 
-    if claims.op != Op::MultipartPart
+    if method != axum::http::Method::PUT
+        || claims.op != Op::MultipartPart
         || claims.file_id != file_id
         || claims.version_id != version_id
     {
@@ -1194,17 +1229,26 @@ fn header_value(s: &str) -> HeaderValue {
 async fn download(
     State(state): State<SidecarState>,
     Path((file_id, version_id)): Path<(Uuid, Uuid)>,
+    method: axum::http::Method,
     Query(q): Query<TokenQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(token) = extract_token(&q, &headers) else {
-        return (StatusCode::UNAUTHORIZED, "missing fs-token").into_response();
+    let token = match token_or_response(&q, &headers) {
+        Ok(token) => token,
+        Err((status, body)) => return (status, body).into_response(),
     };
     let claims = match state.verifier.verify(&token, OffsetDateTime::now_utc()) {
         Ok(c) => c,
         Err(e) => return (StatusCode::FORBIDDEN, e.to_string()).into_response(),
     };
-    if claims.op != Op::Get || claims.file_id != file_id || claims.version_id != version_id {
+    // A download token authorizes a GET; a bodiless `HEAD` mirrors it. Any other method (e.g. a
+    // GET token replayed as a `PUT`) is rejected by the operation/method binding.
+    let read_method = method == axum::http::Method::GET || method == axum::http::Method::HEAD;
+    if !read_method
+        || claims.op != Op::Get
+        || claims.file_id != file_id
+        || claims.version_id != version_id
+    {
         return (
             StatusCode::FORBIDDEN,
             "token does not authorize this operation",
@@ -1262,6 +1306,8 @@ async fn download_range(
     let Some((start, end)) = r.resolve(total) else {
         // Range starts past the end of an existing blob (RFC 9110 §14.4).
         let mut resp = (StatusCode::RANGE_NOT_SATISFIABLE, "range not satisfiable").into_response();
+        resp.headers_mut()
+            .insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
         resp.headers_mut().insert(
             header::CONTENT_RANGE,
             header_value(&format!("bytes */{total}")),

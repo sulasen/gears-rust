@@ -1123,17 +1123,17 @@ fn reply_with(status: u16) -> Reply {
     }
 }
 
-/// Control plane `400` on the first write: the client gets `400` with its message and the object
-/// is removed; control plane `404` (version deleted concurrently): `404`, object removed;
-/// `403`: `502`, the object is kept and the same bytes retried once the control plane accepts
-/// finalize give `200`.
+/// A control-plane `400` on the first write is `502` with its detail, and the created object is
+/// deleted so a corrected retry can succeed; a `404` (version deleted concurrently) stays `502`
+/// with the object kept; a `403` stays `502` with the object kept and the same bytes retried
+/// once the control plane accepts finalize give `200`.
 #[tokio::test]
 async fn upload_finalize_rejection_maps_status_and_object_fate_on_first_write() {
     // (control-plane replies: the first rejection, then the retry; expected client status;
     // whether the object survives the first PUT)
     for (statuses, expected, kept) in [
-        ([400u16, 200], StatusCode::BAD_REQUEST, false),
-        ([404, 200], StatusCode::NOT_FOUND, false),
+        ([400u16, 200], StatusCode::BAD_GATEWAY, false),
+        ([404, 200], StatusCode::BAD_GATEWAY, true),
         ([403, 200], StatusCode::BAD_GATEWAY, true),
     ] {
         let cp = mock_control_plane(statuses.iter().map(|s| reply_with(*s)).collect()).await;
@@ -1148,7 +1148,7 @@ async fn upload_finalize_rejection_maps_status_and_object_fate_on_first_write() 
         if statuses[0] == 400 {
             assert_eq!(
                 body, "size not allowed",
-                "the control-plane message is relayed"
+                "the control-plane detail is preserved"
             );
         }
         assert_eq!(
@@ -1218,28 +1218,27 @@ async fn finalize_rejection_body(status: u16, body: &'static str) -> (StatusCode
         panic!("finalize must fail");
     };
     let backend = InMemoryBackend::new("test");
-    let obj = Obj::new();
-    let claims = obj.part_claims("test", 1, 0, 1, "");
+    let claims = Obj::new().claims(Op::Put, "test");
     status_and_text(finalize_rejection_response(&backend, &claims, true, rejection).await).await
 }
 
 #[tokio::test]
-async fn finalize_400_relays_problem_detail_only() {
+async fn finalize_400_preserves_problem_detail_and_is_502() {
     let (status, body) = finalize_rejection_body(
         400,
         r#"{"type":"x","title":"Bad","status":400,"detail":"size exceeds policy","trace_id":"t"}"#,
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body, "size exceeds policy");
 
     let (status, body) = finalize_rejection_body(400, "plain text reason").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body, "plain text reason");
 }
 
 #[tokio::test]
-async fn finalize_other_statuses_do_not_leak_control_plane_body() {
+async fn finalize_other_statuses_are_opaque_and_502() {
     for status in [401u16, 403, 500, 503] {
         let (code, body) = finalize_rejection_body(status, "control-plane-secret").await;
         assert_eq!(code, StatusCode::BAD_GATEWAY, "status {status}");
@@ -1251,14 +1250,14 @@ async fn finalize_other_statuses_do_not_leak_control_plane_body() {
 /// for the client: the object belongs to another request, so it stays a generic `502`.
 #[tokio::test]
 async fn finalize_404_without_created_is_502_with_generic_body() {
-    let backend = InMemoryBackend::new("test");
-    let claims = Obj::new().part_claims("test", 1, 0, 1, "");
     let rejection = Rejection {
         status: StatusCode::BAD_GATEWAY,
         body: "finalize failed".into(),
         control_plane_status: Some(StatusCode::NOT_FOUND),
         retry_after_secs: None,
     };
+    let backend = InMemoryBackend::new("test");
+    let claims = Obj::new().claims(Op::Put, "test");
     let response = finalize_rejection_response(&backend, &claims, false, rejection).await;
     let (status, body) = status_and_text(response).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);

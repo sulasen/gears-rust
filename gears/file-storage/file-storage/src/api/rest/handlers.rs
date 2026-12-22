@@ -57,6 +57,15 @@ fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Whether an `If-Match` value (`*` or a comma-separated entity-tag list) matches `etag`.
+/// Comparison is strong and opaque: a weak validator (`W/"..."`) or any other tag does not match.
+fn if_match_satisfied(header: &str, etag: Option<&str>) -> bool {
+    header
+        .split(',')
+        .map(str::trim)
+        .any(|tag| tag == "*" || (!tag.is_empty() && Some(tag) == etag))
+}
+
 /// Policies for the s2s finalize/report-part callbacks, on top of the signed upload token:
 ///
 /// * A mandatory shared secret (`finalize_internal_secret`, ADR-0003): `verify` always requires
@@ -128,10 +137,7 @@ pub async fn create_file(
         custom_metadata: req
             .custom_metadata
             .into_iter()
-            .map(|e| file_storage_sdk::CustomMetadataEntry {
-                key: e.key,
-                value: e.value,
-            })
+            .map(|(key, value)| file_storage_sdk::CustomMetadataEntry { key, value })
             .collect(),
     };
 
@@ -193,9 +199,10 @@ pub async fn bind(
     let if_match = header_str(&headers, "if-match");
     svc.bind(&ctx, file_id, req.version_id, if_match.as_deref())
         .await?;
-    // Re-read so the response carries the full custom metadata.
-    let (file, meta) = svc.get_file_with_metadata(&ctx, file_id).await?;
-    Ok(Json(FileDto::from_parts(file, meta)))
+    // Re-read so the response carries the full custom metadata and, once bound, the content
+    // version's size/MIME type.
+    let (file, meta, content) = svc.get_file_with_content(&ctx, file_id).await?;
+    Ok(Json(FileDto::from_parts(file, meta, content)))
 }
 
 pub async fn get_file(
@@ -204,11 +211,22 @@ pub async fn get_file(
     Path(file_id): Path<Uuid>,
     headers: HeaderMap,
 ) -> ApiResult<impl IntoResponse> {
-    let (file, meta) = svc.get_file_with_metadata(&ctx, file_id).await?;
+    let (file, meta, content) = svc.get_file_with_content(&ctx, file_id).await?;
     let etag = etag::etag_for(&file);
     let etag_header = etag
         .as_deref()
         .and_then(|tag| HeaderValue::from_str(tag).ok());
+
+    // Conditional read: `If-Match` is `*` or a comma-separated entity-tag list; any member
+    // matching the current content ETag satisfies it, a concrete non-match is `400`.
+    if let Some(inm) = header_str(&headers, "if-match")
+        && !if_match_satisfied(&inm, etag.as_deref())
+    {
+        return Err(DomainError::precondition_failed(
+            "If-Match does not match the current content ETag",
+        )
+        .into());
+    }
 
     // Conditional GET: If-None-Match → 304 (still carrying the ETag header).
     if let (Some(inm), Some(tag)) = (header_str(&headers, "if-none-match"), etag.as_deref()) {
@@ -222,7 +240,7 @@ pub async fn get_file(
         }
     }
 
-    let dto = FileDto::from_parts(file, meta);
+    let dto = FileDto::from_parts(file, meta, content);
     let mut resp = Json(dto).into_response();
     if let Some(v) = etag_header {
         resp.headers_mut().insert(header::ETAG, v);
@@ -253,7 +271,9 @@ pub async fn list_files(
     let page = svc
         .list_files(&ctx, owner, query.limit, query.cursor)
         .await?;
-    Ok(Json(page.map_items(|f| FileDto::from_parts(f, vec![]))))
+    Ok(Json(
+        page.map_items(|f| FileDto::from_parts(f, vec![], None)),
+    ))
 }
 
 pub async fn list_versions(
@@ -302,8 +322,8 @@ pub async fn update_metadata(
     };
     svc.update_metadata(&ctx, file_id, patch, expected_meta_version)
         .await?;
-    let (file, meta) = svc.get_file_with_metadata(&ctx, file_id).await?;
-    Ok(Json(FileDto::from_parts(file, meta)))
+    let (file, meta, content) = svc.get_file_with_content(&ctx, file_id).await?;
+    Ok(Json(FileDto::from_parts(file, meta, content)))
 }
 
 pub async fn delete_file(
@@ -610,13 +630,13 @@ pub async fn transfer_ownership(
 ) -> ApiResult<JsonBody<FileDto>> {
     let new_owner_kind = file_storage_sdk::OwnerKind::parse(&req.new_owner_kind)
         .ok_or_else(|| DomainError::validation("new_owner_kind", "must be 'user' or 'app'"))?;
-    // Read metadata before the transfer: afterwards the caller may lose read access
-    // under the new owner, and a failed re-read must not yield empty metadata.
-    let (_, meta) = svc.get_file_with_metadata(&ctx, file_id).await?;
+    // Read metadata and the current content before the transfer: afterwards the caller may lose
+    // read access under the new owner, and a failed re-read must not yield empty fields.
+    let (_, meta, content) = svc.get_file_with_content(&ctx, file_id).await?;
     let file = svc
         .transfer_ownership(&ctx, file_id, new_owner_kind, req.new_owner_id)
         .await?;
-    Ok(Json(FileDto::from_parts(file, meta)))
+    Ok(Json(FileDto::from_parts(file, meta, content)))
 }
 
 /// Request body for the data-plane finalize endpoint.

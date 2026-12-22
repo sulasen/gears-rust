@@ -43,6 +43,21 @@ impl FileService {
         Ok((file, meta))
     }
 
+    /// Get a file with its custom metadata and, when content is bound, the current version
+    /// (so metadata reads can report `size`/`mime_type`).
+    pub async fn get_file_with_content(
+        &self,
+        ctx: &SecurityContext,
+        file_id: Uuid,
+    ) -> Result<(File, Vec<CustomMetadataEntry>, Option<FileVersion>), DomainError> {
+        let (file, meta) = self.get_file_with_metadata(ctx, file_id).await?;
+        let content = match file.content_id {
+            Some(version_id) => self.store.get_version(file_id, version_id).await?,
+            None => None,
+        };
+        Ok((file, meta, content))
+    }
+
     /// List files for a mandatory owner filter, cursor-paginated in either direction.
     pub async fn list_files(
         &self,
@@ -404,7 +419,9 @@ impl FileService {
         Ok(())
     }
 
-    /// Delete a single version and its blob; deleting the only version deletes the file.
+    /// Delete a single version and its blob. The current version is never deletable through this
+    /// endpoint (`409`), even when it is the file's only version — delete the file instead.
+    /// Deleting a non-current only version deletes the whole file.
     #[tracing::instrument(skip_all)]
     pub async fn delete_version(
         &self,
@@ -420,22 +437,22 @@ impl FileService {
             .await?;
 
         let all = self.store.list_versions(file_id).await?;
-        if all.len() <= 1 {
-            if !all.iter().any(|v| v.version_id == version_id) {
-                return Err(DomainError::version_not_found(file_id, version_id));
-            }
-            // Last version: delete the whole file (no `If-Match` on this endpoint).
-            self.delete_file_inner(ctx, file_id).await?;
-            self.metrics.record_operation("delete_version", "ok");
-            return Ok(());
-        }
-        let Some(version) = all.into_iter().find(|v| v.version_id == version_id) else {
+        let Some(version) = all.iter().find(|v| v.version_id == version_id).cloned() else {
             return Err(DomainError::version_not_found(file_id, version_id));
         };
+        // The current version is never deletable through the version endpoint (bind another
+        // version first); this takes precedence over the "only version deletes the file" rule.
         if file.content_id == Some(version_id) {
             return Err(DomainError::conflict(
                 "cannot delete the current version; bind another version first",
             ));
+        }
+        if all.len() <= 1 {
+            // The only remaining version is not current (no content bound): deleting it is
+            // equivalent to deleting the file (no `If-Match` on this endpoint).
+            self.delete_file_inner(ctx, file_id).await?;
+            self.metrics.record_operation("delete_version", "ok");
+            return Ok(());
         }
 
         let audit = Self::audit_ok(

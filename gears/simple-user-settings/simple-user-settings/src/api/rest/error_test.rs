@@ -2,9 +2,9 @@
 mod tests {
     use crate::domain::error::DomainError;
     use toolkit_canonical_errors::{CanonicalError, Problem};
-    use toolkit_gts::gts_id;
 
-    const SETTINGS_RESOURCE_TYPE: &str = gts_id!("cf.simple_user_settings.settings.user.v1~");
+    // Prefix-free per the PRD; `gts_id!` would prepend the `gts.` prefix.
+    const SETTINGS_RESOURCE_TYPE: &str = "cf.simple_user_settings.settings.user.v1~";
 
     /// Build the wire `Problem` the canonical error middleware would emit
     /// for a given `DomainError`. Tests run without the middleware in

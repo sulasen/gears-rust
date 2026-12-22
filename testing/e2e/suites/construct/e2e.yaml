@@ -1,0 +1,38 @@
+suite: construct
+# Self-managed (`launcher: pytest`): Construct declares graph storage as a
+# `deps` gear and graph storage is PostgreSQL-only (its first migration runs
+# `CREATE EXTENSION vector`), so the gear cannot share the SQLite-backed
+# `make e2e-local` server. The suite starts a `pgvector/pgvector` sidecar (the
+# image `make openapi GEAR=construct` uses) and its own server; run it with
+# `make e2e-local SUITE=construct`.
+#
+# `construct` pulls `graph-storage` (the example server's feature definition),
+# types-registry, the tenant resolver and the AuthZ resolver are linked
+# unconditionally, and the three static plugins come from the launcher's
+# `base_features` as well as here.
+features:
+  - construct
+  - static-tenants
+  - static-authn
+  - static-authz
+launcher: pytest
+pytest_args:
+  - -vv
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/construct/docs/PRD.md
+  dependencies:
+  - gears/graph-storage/docs/PRD.md
+  - gears/system/types-registry/docs/PRD.md
+  ids:
+  - cpt-cf-construct-fr-record-intake
+  - cpt-cf-construct-fr-settings
+  - cpt-cf-construct-fr-profile-read
+  - cpt-cf-construct-fr-subject-access
+  - cpt-cf-construct-fr-access-control
+  - cpt-cf-construct-interface-rest-api
+  status: assigned

@@ -598,7 +598,7 @@ None. All project-default NFRs apply to this gear.
 
 - **Type**: REST API
 - **Stability**: unstable
-- **Description**: Proxy endpoint at `{METHOD} /api/oagw/v1/proxy/{alias}[/{path}][?{query}]` that forwards requests to external services with credential injection and transformation.
+- **Description**: Proxy endpoint at `{METHOD} /api/oagw/v1/proxy/{alias}[/{path}][?{query}]` that forwards requests to external services with credential injection and transformation. Every request MUST be authenticated with a valid Bearer token; a request whose Bearer token is missing or invalid is rejected with `401 AuthenticationFailed` before the upstream is resolved.
 - **Breaking Change Policy**: Major version bump required (v1 → v2)
 
 #### SDK Client Trait
@@ -637,6 +637,7 @@ None. All project-default NFRs apply to this gear.
 **Actor**: `cpt-cf-oagw-actor-app-developer`
 
 **Preconditions**:
+- The caller is authenticated with a valid Bearer token
 - Upstream and route are configured and enabled
 - Auth plugin and credentials are set up for the upstream
 
@@ -654,6 +655,7 @@ None. All project-default NFRs apply to this gear.
 - Request logged with correlation ID
 
 **Alternative Flows**:
+- **Caller not authenticated** (missing or invalid Bearer token): Return 401 AuthenticationFailed before resolving the upstream
 - **Upstream not found**: Return 404 RouteNotFound
 - **Upstream disabled**: Return 503 with gateway error type
 - **Auth plugin fails**: Return 401 AuthenticationFailed

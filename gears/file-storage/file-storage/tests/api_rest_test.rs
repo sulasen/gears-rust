@@ -575,7 +575,7 @@ async fn bind_through_the_router_honours_if_match_and_returns_the_bound_version(
 }
 
 /// Guards `expected_status` and `all_variant_instances` against a new variant being forgotten.
-const EXPECTED_VARIANT_COUNT: usize = 26;
+const EXPECTED_VARIANT_COUNT: usize = 27;
 
 /// Expected HTTP status per variant, per the canonical-error taxonomy (`status_code()`).
 /// No wildcard arm on purpose.
@@ -597,6 +597,7 @@ fn expected_status(err: &DomainError) -> u16 {
         DomainError::FileNotFound { .. }
         | DomainError::VersionNotFound { .. }
         | DomainError::RetentionRuleNotFound { .. }
+        | DomainError::StorageNotFound { .. }
         | DomainError::MultipartUploadNotFound { .. } => 404,
         DomainError::Conflict { .. }
         | DomainError::MultipartUploadNotInProgress { .. }
@@ -656,6 +657,7 @@ fn all_variant_instances() -> Vec<DomainError> {
         DomainError::UnknownBackend {
             backend_id: "nope".into(),
         },
+        DomainError::StorageNotFound { id: "nope".into() },
         DomainError::TokenInvalid {
             reason: "bad signature".into(),
         },

@@ -24,15 +24,38 @@ pub fn detect(bytes: &[u8]) -> Option<&'static str> {
     infer::get(&prefix).map(|t| t.mime_type())
 }
 
-/// Validate the declared mime against the detected signature. Rejected only when the bytes
-/// have a recognizable and different signature; unrecognized content is accepted as declared.
+/// Validate the declared mime against the detected signature.
+///
+/// A recognized signature that differs from the declared type is rejected. When the bytes carry
+/// no recognizable signature, the declaration is accepted only if it names a type with no
+/// mandatory signature (`application/octet-stream`, `text/*`, other opaque types); a declared
+/// signed type (e.g. `image/png`) whose bytes lack that signature is a mismatch — otherwise any
+/// payload could masquerade as an image.
 pub fn validate(declared: &str, bytes: &[u8]) -> Result<(), DomainError> {
     match detect(bytes) {
         Some(detected) if !mime_equivalent(declared, detected) => {
             Err(DomainError::mime_mismatch(declared, detected))
         }
+        None if declares_signed_type(declared) => {
+            Err(DomainError::mime_mismatch(declared, "unknown"))
+        }
         _ => Ok(()),
     }
+}
+
+/// Whether `declared` names a type whose signature `infer` can recognize (so the bytes must
+/// carry that signature). Parameters are ignored; `application/octet-stream`/`text/*` (and
+/// custom types infer does not know) make no signature claim.
+fn declares_signed_type(declared: &str) -> bool {
+    let essence = declared
+        .split(';')
+        .next()
+        .unwrap_or(declared)
+        .trim()
+        .to_ascii_lowercase();
+    // `application/octet-stream` is the universal "unknown bytes" declaration and claims no
+    // signature (infer maps a fringe `.eot` font to it, so exclude it explicitly).
+    essence != "application/octet-stream" && infer::is_mime_supported(&essence)
 }
 
 /// Compare two mime strings ignoring case and parameters (`; charset=...`).

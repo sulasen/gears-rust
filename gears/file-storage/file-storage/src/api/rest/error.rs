@@ -66,6 +66,11 @@ impl From<DomainError> for CanonicalError {
                     "UNKNOWN_BACKEND",
                 )
                 .create(),
+            DomainError::StorageNotFound { id } => {
+                FileResourceError::not_found(format!("Storage backend {id} not found"))
+                    .with_resource(id.clone())
+                    .create()
+            }
             DomainError::Conflict { message } => FileResourceError::aborted(message.clone())
                 .with_reason("CONFLICT")
                 .create(),

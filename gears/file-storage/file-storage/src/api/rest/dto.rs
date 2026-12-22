@@ -16,14 +16,6 @@ use crate::domain::policy::{
 };
 use crate::infra::backend::BackendCapabilities;
 
-/// One custom-metadata key/value pair.
-#[derive(Debug, Clone)]
-#[toolkit_macros::api_dto(request, response)]
-pub struct MetadataEntryDto {
-    pub key: String,
-    pub value: String,
-}
-
 /// File metadata response (`GET /files/{id}`, and the body of mutations).
 #[derive(Debug, Clone)]
 #[toolkit_macros::api_dto(response)]
@@ -34,8 +26,13 @@ pub struct FileDto {
     pub owner_id: Uuid,
     pub name: String,
     pub gts_file_type: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Current content pointer; always present, `null` until the first bind.
     pub content_id: Option<Uuid>,
+    /// Size (bytes) and MIME type of the current content version; absent until content is bound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
     pub meta_version: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub etag: Option<String>,
@@ -43,13 +40,20 @@ pub struct FileDto {
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub last_modified_at: OffsetDateTime,
-    pub custom_metadata: Vec<MetadataEntryDto>,
+    /// User-defined custom metadata as a key → value object.
+    pub custom_metadata: BTreeMap<String, String>,
 }
 
 impl FileDto {
     #[must_use]
-    pub fn from_parts(file: File, meta: Vec<CustomMetadataEntry>) -> Self {
+    pub fn from_parts(
+        file: File,
+        meta: Vec<CustomMetadataEntry>,
+        content: Option<FileVersion>,
+    ) -> Self {
         let etag = etag::etag_for(&file);
+        let size = content.as_ref().map(|v| v.size);
+        let mime_type = content.map(|v| v.mime_type);
         Self {
             file_id: file.file_id,
             tenant_id: file.tenant_id,
@@ -58,17 +62,13 @@ impl FileDto {
             name: file.name,
             gts_file_type: file.gts_file_type,
             content_id: file.content_id,
+            size,
+            mime_type,
             meta_version: file.meta_version,
             etag,
             created_at: file.created_at,
             last_modified_at: file.last_modified_at,
-            custom_metadata: meta
-                .into_iter()
-                .map(|e| MetadataEntryDto {
-                    key: e.key,
-                    value: e.value,
-                })
-                .collect(),
+            custom_metadata: meta.into_iter().map(|e| (e.key, e.value)).collect(),
         }
     }
 }
@@ -95,8 +95,9 @@ pub struct CreateFileReq {
     pub name: String,
     pub gts_file_type: String,
     pub mime_type: String,
+    /// User-defined custom metadata as a key → value object.
     #[serde(default)]
-    pub custom_metadata: Vec<MetadataEntryDto>,
+    pub custom_metadata: BTreeMap<String, String>,
     /// Optional idempotency key: within the same `(owner_kind, owner_id)`, a retry with
     /// the same key returns the original response without creating a new file.
     /// Not supported together with `multipart` (rejected with 400).

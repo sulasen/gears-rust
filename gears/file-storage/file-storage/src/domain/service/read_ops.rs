@@ -419,7 +419,9 @@ impl FileService {
         Ok(())
     }
 
-    /// Delete a single version and its blob; deleting the only version deletes the file.
+    /// Delete a single version and its blob. The current version is never deletable through this
+    /// endpoint (`409`), even when it is the file's only version — delete the file instead.
+    /// Deleting a non-current only version deletes the whole file.
     #[tracing::instrument(skip_all)]
     pub async fn delete_version(
         &self,

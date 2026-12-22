@@ -10,7 +10,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
 use axum::response::Response;
-use axum::routing::{get, patch, post};
+use axum::routing::{get, post};
 use bytes::Bytes;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -64,7 +64,7 @@ impl Rest {
             .route(&format!("{BASE}/files"), get(handlers::list_files))
             .route(
                 &format!("{BASE}/files/{{id}}"),
-                patch(handlers::update_metadata),
+                get(handlers::get_file).patch(handlers::update_metadata),
             )
             .route(
                 &format!("{BASE}/files/{{id}}/versions"),
@@ -567,11 +567,66 @@ async fn bind_through_the_router_honours_if_match_and_returns_the_bound_version(
     assert_eq!(bound["file_id"], file_id.to_string());
     assert_eq!(bound["content_id"], second.to_string(), "{bound}");
     assert_eq!(bound["etag"], content_etag(file_id, second), "{bound}");
+    assert_eq!(bound["size"], 3, "{bound}");
+    assert_eq!(bound["mime_type"], "text/plain", "{bound}");
     assert_eq!(
         content_id_of(&rest.stack.store, file_id).await,
         Some(second),
         "the file pointer must have switched to the new version"
     );
+}
+
+/// `GET /files/{id}` honours `If-Match` as `*` or a comma-separated entity-tag list: any matching
+/// member passes, a concrete non-match is a `400` precondition failure.
+#[tokio::test]
+async fn get_file_honours_if_match_as_an_entity_tag_list() {
+    let rest = Rest::new().await;
+    let ticket = rest
+        .stack
+        .svc
+        .create_file(&rest.ctx, new_file(rest.owner), None, false)
+        .await
+        .expect("create file");
+    let (file_id, version_id) = (ticket.file_id, ticket.version_id);
+    rest.stack
+        .dp
+        .put_content(
+            &rest.ctx,
+            file_id,
+            version_id,
+            "text/plain",
+            Bytes::from_static(b"content"),
+        )
+        .await
+        .expect("upload content");
+    rest.stack
+        .svc
+        .bind(&rest.ctx, file_id, version_id, None)
+        .await
+        .expect("first bind");
+    let etag = content_etag(file_id, version_id);
+    let uri = format!("{BASE}/files/{file_id}");
+    let get_with = |value: &str| {
+        rest.send(
+            Request::builder()
+                .method("GET")
+                .uri(&uri)
+                .header("if-match", value)
+                .body(Body::empty())
+                .expect("build request"),
+        )
+    };
+
+    assert_eq!(get_with(&etag).await.status().as_u16(), 200, "matching tag");
+    assert_eq!(get_with("*").await.status().as_u16(), 200, "* matches");
+    let listed = format!("\"other\", {etag}");
+    assert_eq!(
+        get_with(&listed).await.status().as_u16(),
+        200,
+        "a matching member of a list"
+    );
+    let body = problem_body(get_with("\"other\"").await, 400).await;
+    assert!(body.to_string().contains("IF_MATCH"), "{body}");
 }
 
 /// Guards `expected_status` and `all_variant_instances` against a new variant being forgotten.

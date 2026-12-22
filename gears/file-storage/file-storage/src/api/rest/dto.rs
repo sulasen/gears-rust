@@ -85,6 +85,35 @@ pub struct CreateMultipartIntentDto {
     pub preferred_part_size: Option<u64>,
 }
 
+/// One key/value pair in the legacy `custom_metadata` array wire form.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct LegacyMetadataEntry {
+    key: String,
+    value: String,
+}
+
+/// Accept both wire forms of `custom_metadata`: the current key → value object and the legacy
+/// `[{ "key": ..., "value": ... }]` array, folded into the object. A client written against the
+/// previous create schema keeps working.
+fn deserialize_custom_metadata<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Map(BTreeMap<String, String>),
+        Legacy(Vec<LegacyMetadataEntry>),
+    }
+    let wire: Wire = serde::Deserialize::deserialize(deserializer)?;
+    Ok(match wire {
+        Wire::Map(map) => map,
+        Wire::Legacy(entries) => entries.into_iter().map(|e| (e.key, e.value)).collect(),
+    })
+}
+
 /// Request to create a file (`POST /files`).
 #[derive(Debug, Clone)]
 #[toolkit_macros::api_dto(request)]
@@ -95,8 +124,9 @@ pub struct CreateFileReq {
     pub name: String,
     pub gts_file_type: String,
     pub mime_type: String,
-    /// User-defined custom metadata as a key → value object.
-    #[serde(default)]
+    /// User-defined custom metadata as a key → value object. The legacy
+    /// `[{ "key": ..., "value": ... }]` array is also accepted.
+    #[serde(default, deserialize_with = "deserialize_custom_metadata")]
     pub custom_metadata: BTreeMap<String, String>,
     /// Optional idempotency key: within the same `(owner_kind, owner_id)`, a retry with
     /// the same key returns the original response without creating a new file.

@@ -353,8 +353,9 @@ A failed finalize/report-part callback (after the sidecar's retry budget, see `p
 `CALLBACK_MAX_ATTEMPTS` in `src/bin/sidecar.rs`) returns `502 Bad Gateway` to the client. There is **no**
 client-facing `400`/`404` relay for a control-plane rejection: a `4xx` or `5xx` from the control plane —
 including the finalize callback's `400` for a size-policy, MIME, or stored-object rejection, and a `404`
-for a version deleted concurrently — is reported to the client as `502`, with the control plane's
-rejection `detail` preserved in the body so a content rejection stays identifiable. The object is
+for a version deleted concurrently — is reported to the client as `502`. A `400` relays the control plane's
+rejection `detail` in the body so a content rejection stays identifiable; every other status is opaque
+(`finalize failed`, `report failed`) so an authorization or internal failure leaks no control-plane text. The object is
 **kept**, never deleted, with one exception: a control-plane `400` on the finalize of a `PUT` that
 created the object (a content-policy rejection of the just-uploaded bytes) deletes the object this
 request created best-effort — keeping it would make every corrected retry a replay of the rejected

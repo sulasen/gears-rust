@@ -1238,11 +1238,11 @@ async fn finalize_400_preserves_problem_detail_and_is_502() {
 }
 
 #[tokio::test]
-async fn finalize_other_statuses_preserve_detail_and_are_502() {
+async fn finalize_other_statuses_are_opaque_and_502() {
     for status in [401u16, 403, 500, 503] {
         let (code, body) = finalize_rejection_body(status, "control-plane-secret").await;
         assert_eq!(code, StatusCode::BAD_GATEWAY, "status {status}");
-        assert_eq!(body, "control-plane-secret", "status {status}");
+        assert_eq!(body, "finalize failed", "status {status}");
     }
 }
 

@@ -31,7 +31,8 @@
 //! After a successful single-part `PUT` the sidecar posts a finalize callback to
 //! `POST {control_url}/api/file-storage/v1/files/{file_id}/versions/{version_id}/finalize`
 //! with the signed token and the size and SHA-256 it measured while streaming. On a creating
-//! `PUT` every control-plane `4xx`/`5xx` becomes `502 Bad Gateway` (detail preserved); a
+//! `PUT` every control-plane `4xx`/`5xx` becomes `502 Bad Gateway` (a `400`'s detail is
+//! preserved; every other status stays opaque); a
 //! control-plane `400` (the content was rejected) also deletes the object this request created
 //! best-effort, so a corrected retry can succeed. A replay of an already-published object turns a
 //! control-plane `400` into `409`. The control plane's bind outcome is echoed on the `200`
@@ -668,12 +669,17 @@ async fn interpret_finalize_response(
         body = %body_text,
         "control-plane finalize callback returned error"
     );
-    // The rejection `detail` is preserved for every status (capped) so a content rejection stays
-    // identifiable; a non-JSON body is relayed verbatim. The stored object is kept by the caller.
-    let body = Cow::Owned(truncate_utf8(
-        rejection_detail(&body_text),
-        FINALIZE_REJECTION_BODY_MAX,
-    ));
+    // A `400` is the control plane judging the content (size against policy, MIME, the
+    // stored-object check): its `detail` is client-actionable and relayed (capped). Every other
+    // status stays opaque so an authorization or internal failure leaks no control-plane text.
+    let body = if status == StatusCode::BAD_REQUEST {
+        Cow::Owned(truncate_utf8(
+            rejection_detail(&body_text),
+            FINALIZE_REJECTION_BODY_MAX,
+        ))
+    } else {
+        Cow::Borrowed("finalize failed")
+    };
     Err(Rejection {
         status: StatusCode::BAD_GATEWAY,
         body,

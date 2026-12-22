@@ -1123,16 +1123,16 @@ fn reply_with(status: u16) -> Reply {
     }
 }
 
-/// A control-plane `400` on the first write is relayed as `400` with its detail and the created
-/// object is deleted (so a corrected retry can succeed); a `404` (version deleted concurrently)
-/// stays `502` with the object kept; a `403` stays `502` with the object kept and the same bytes
-/// retried once the control plane accepts finalize give `200`.
+/// A control-plane `400` on the first write is `502` with its detail, and the created object is
+/// deleted so a corrected retry can succeed; a `404` (version deleted concurrently) stays `502`
+/// with the object kept; a `403` stays `502` with the object kept and the same bytes retried
+/// once the control plane accepts finalize give `200`.
 #[tokio::test]
 async fn upload_finalize_rejection_maps_status_and_object_fate_on_first_write() {
     // (control-plane replies: the first rejection, then the retry; expected client status;
     // whether the object survives the first PUT)
     for (statuses, expected, kept) in [
-        ([400u16, 200], StatusCode::BAD_REQUEST, false),
+        ([400u16, 200], StatusCode::BAD_GATEWAY, false),
         ([404, 200], StatusCode::BAD_GATEWAY, true),
         ([403, 200], StatusCode::BAD_GATEWAY, true),
     ] {
@@ -1223,17 +1223,17 @@ async fn finalize_rejection_body(status: u16, body: &'static str) -> (StatusCode
 }
 
 #[tokio::test]
-async fn finalize_400_relays_problem_detail() {
+async fn finalize_400_preserves_problem_detail_and_is_502() {
     let (status, body) = finalize_rejection_body(
         400,
         r#"{"type":"x","title":"Bad","status":400,"detail":"size exceeds policy","trace_id":"t"}"#,
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body, "size exceeds policy");
 
     let (status, body) = finalize_rejection_body(400, "plain text reason").await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body, "plain text reason");
 }
 

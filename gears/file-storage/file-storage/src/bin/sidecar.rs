@@ -31,9 +31,11 @@
 //! After a successful single-part `PUT` the sidecar posts a finalize callback to
 //! `POST {control_url}/api/file-storage/v1/files/{file_id}/versions/{version_id}/finalize`
 //! with the signed token and the size and SHA-256 it measured while streaming. On a creating
-//! `PUT` any control-plane `4xx`/`5xx` becomes `502 Bad Gateway` (detail preserved, object kept);
-//! only a replay of an already-published object turns a control-plane `400` into `409`. The
-//! control plane's bind outcome is echoed on the `200` (`X-FS-Bound` + `ETag` /
+//! `PUT` a control-plane `400` (the content was rejected) is relayed as `400` with the control
+//! plane's detail, after the object this request created is deleted best-effort, so a corrected
+//! retry can succeed; every other `4xx`/`5xx` becomes `502 Bad Gateway` (detail preserved,
+//! object kept). A replay of an already-published object turns a control-plane `400` into `409`.
+//! The control plane's bind outcome is echoed on the `200` (`X-FS-Bound` + `ETag` /
 //! `X-FS-Current-ETag`).
 //!
 //! The blob is published create-exclusive and never overwritten. A retry finds the object
@@ -358,7 +360,9 @@ fn token_or_response(
 /// with this attempt's size/hash only if the stored bytes are this attempt's bytes. Different
 /// stored bytes or no control plane give `409`; a control-plane `400` on the replay is also
 /// `409` (`content already published`); a failed read-back gives `500`; any other control-plane
-/// rejection or a transport failure gives `502`.
+/// rejection or a transport failure gives `502`. A control-plane `400` on the creating `PUT`
+/// itself is relayed as `400`, with the created object deleted (see
+/// `finalize_rejection_response`).
 async fn upload(
     State(state): State<SidecarState>,
     Path((file_id, version_id)): Path<(Uuid, Uuid)>,
@@ -458,25 +462,39 @@ async fn upload(
     .await
     {
         Ok(echo) => uploaded_response(&echo),
-        Err(rejection) => finalize_rejection_response(created, rejection),
+        Err(rejection) => {
+            finalize_rejection_response(backend.as_ref(), &claims, created, rejection).await
+        }
     }
 }
 
 /// Client response for a failed finalize (see `docs/operations.md`).
 ///
-/// Every control-plane `4xx`/`5xx` on a creating `PUT` — the finalize `400` for a
-/// size/MIME/stored-object rejection, a `404` for a concurrently deleted version, any `5xx` — is
-/// reported as the sidecar's `502`, carrying the control plane's `detail`; the stored object is
-/// kept (another sidecar may already have finalized it, and a same-bytes retry is safe). The sole
-/// exception is a replay (the bytes are already published): a control-plane `400` there is
-/// `409 content already published`, while any other status stays `502`.
-fn finalize_rejection_response(created: bool, rejection: Rejection) -> Response {
+/// A control-plane `400` — the content was rejected: size against policy, MIME, the
+/// stored-object check — on the `PUT` that created the object is relayed as the sidecar's `400`,
+/// carrying the control plane's `detail`, and the created object is deleted best-effort: keeping
+/// it would turn every corrected retry into a replay of the rejected bytes (`409`), so the retry
+/// could never succeed. On a replay the bytes are already published, so a `400` is
+/// `409 content already published`. Every other rejection (a `404` for a concurrently deleted
+/// version, `401`/`403`/`408`/`429`, any `5xx`, a transport failure) is the sidecar's `502` and
+/// the object is kept (another sidecar may already have finalized it, and a same-bytes retry is
+/// safe).
+async fn finalize_rejection_response(
+    backend: &dyn StorageBackend,
+    claims: &Claims,
+    created: bool,
+    rejection: Rejection,
+) -> Response {
     match rejection.control_plane_status {
         Some(StatusCode::BAD_REQUEST) if !created => (
             StatusCode::CONFLICT,
             "content already published for this version",
         )
             .into_response(),
+        Some(StatusCode::BAD_REQUEST) => {
+            delete_created_object(backend, claims, "control plane rejected the upload").await;
+            (StatusCode::BAD_REQUEST, rejection.body).into_response()
+        }
         _ => rejection.into_response(),
     }
 }

@@ -816,7 +816,10 @@ access or carry substantially more per-request state in the token than it does t
   `owner_kind`/`owner_id`, or `GET /policy?scope=user` missing `scope_owner_id`); an unsupported, misspelled or
   duplicated query parameter on a listing, or `limit=0` (see [Cursor pagination](#cursor-pagination)); an
   `exact_size` upload whose final length is short, or an undersized multipart part (sidecar, `PUT`); a content hash
-  mismatch against the `expected_hash` claim (sidecar, `PUT`); a malformed/wrong-length `hash_hex` on the `D1`/`D2`
+  mismatch against the `expected_hash` claim (sidecar, `PUT`); a control-plane content rejection of the finalize on a
+  creating `PUT` (size policy, MIME, or stored-object check), relayed by the sidecar with the control plane's
+  `detail` after deleting the created object so a corrected retry can succeed (sidecar, `PUT`); a
+  malformed/wrong-length `hash_hex` on the `D1`/`D2`
   callbacks, or a reported multipart-part `size` that does not match the token's claim (control plane); a retention
   rule failing semantic validation (all three predicates absent, a zero-day age/inactivity field, or a missing
   `scope_target_id` for `user`/`file` scope); the declared file size exceeds
@@ -907,9 +910,11 @@ access or carry substantially more per-request state in the token than it does t
   `check_quota_bytes` are a permissive no-op and this `429` cause cannot currently occur. See
   [operations.md](./operations.md#storage-quota-not-enforced).
 - `502 Bad Gateway` — the sidecar's own response to the client when its finalize or report-part callback to the
-  control plane fails (transport error after retries, or the control plane rejects the callback with a 4xx/5xx —
-  including a content-policy rejection of the just-uploaded bytes; the control plane's `detail` is preserved and the
-  stored object is kept, never deleted). On a replayed `PUT`, only a control-plane `400` is reported as `409`
+  control plane fails (transport error after retries, or the control plane rejects the callback with a 4xx/5xx;
+  the control plane's `detail` is preserved and the stored object is kept, never deleted). One exception: a
+  control-plane `400` on the finalize of a `PUT` that created the object (a content-policy rejection of the
+  just-uploaded bytes) is relayed as `400` with that `detail`, and the created object is deleted best-effort so a
+  corrected retry can succeed. On a replayed `PUT`, only a control-plane `400` is reported as `409`
   instead; every other status stays `502`. This
   is a **retry signal**: the callback failure does not mean the bytes failed to land — see "Data-plane callbacks"
   above (`FS_SIDECAR_FINALIZE_TIMEOUT_SECS`/`FS_SIDECAR_FINALIZE_CONNECT_TIMEOUT_SECS`) for the retry/timeout

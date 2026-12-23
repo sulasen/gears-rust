@@ -249,7 +249,8 @@ def load_extended(b: MatrixBuilder) -> None:
     b.append("make openapi GEAR=file-parser", "make openapi GEAR=file-storage",
              "make openapi",
              "make e2e-local-smoke", "make e2e-local",
-             "make e2e-local SUITE=mini-chat", "make e2e-usage-collector",
+             "make e2e-local SUITE=mini-chat",
+             "make e2e-local SUITE=graph-storage", "make e2e-usage-collector",
              "make e2e-tr-authz")
     b.trim_trailing_clean()
 

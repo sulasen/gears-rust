@@ -1,0 +1,137 @@
+# E2E configuration for the graph-storage gear.
+#
+# Used by `make e2e-local SUITE=graph-storage`, which builds a dedicated binary
+# (`graph-storage` + the static platform plugins) and starts a PostgreSQL
+# container with pgvector for the gear's store. NOT part of
+# config/e2e-features.txt or the shared `make e2e-local` run: graph storage is
+# PostgreSQL-only (`CREATE EXTENSION vector` in its first migration), so it
+# cannot boot on the shared SQLite-backed server.
+#
+# `__E2E_GRAPH_PORT__` is substituted with the container's mapped host port by
+# testing/e2e/suites/graph_storage/conftest.py before the server starts.
+
+database:
+  servers:
+    # The types-registry the gear publishes its ontology and authz resource
+    # schemas into, as the shared config has it.
+    sqlite_e2e:
+      engine: "sqlite"
+      params:
+        WAL: "true"
+        synchronous: "NORMAL"
+        busy_timeout: "5000"
+      pool:
+        max_conns: 5
+        acquire_timeout: "30s"
+    # Graph storage's database: PostgreSQL with the pgvector extension.
+    pg_graph:
+      engine: "postgres"
+      host: "127.0.0.1"
+      port: __E2E_GRAPH_PORT__
+      user: "postgres"
+      password: "graph"
+
+server:
+  # conftest.py replaces it with a temporary home (APP__SERVER__HOME_DIR).
+  home_dir: "~/.cf-gears"
+
+logging:
+  default:
+    console_level: info
+    file: "logs/cf-gears-e2e-graph-storage.log"
+    file_level: info
+    max_age_days: 7
+
+gears:
+  api-gateway:
+    config:
+      bind_addr: "127.0.0.1:8094"
+      enable_docs: true
+      cors_enabled: false
+      auth_disabled: false
+      require_auth_by_default: true
+      openapi:
+        title: "CF/Gears Graph Storage E2E"
+        version: "0.1.0"
+        description: "Graph storage E2E server"
+      defaults:
+        body_limit_bytes: 64000000
+
+  types-registry:
+    # The gear publishes its base ontology and the authz resource schemas into
+    # the registry at boot; a database-backed registry is what the static
+    # plugins' `gts_publication` resolves against.
+    database:
+      server: "sqlite_e2e"
+      file: "types_registry.db"
+    config: {}
+
+  tenant-resolver:
+    config:
+      vendor: "constructorfabric"
+
+  # Two sibling tenants under one root: neither is an ancestor of the other.
+  # Tenant B is the "another tenant" of the isolation checks; the platform's
+  # static authz plugin grants each caller its own tenant only.
+  static-tr-plugin:
+    config:
+      vendor: "constructorfabric"
+      priority: 20
+      tenants:
+        - id: "c0000000-0000-4000-8000-000000000000"
+          name: "e2e-graph-storage-root"
+          parent_id: null
+          status: active
+        - id: "c0000000-0000-4000-8000-00000000000a"
+          name: "e2e-graph-storage-tenant-a"
+          parent_id: "c0000000-0000-4000-8000-000000000000"
+          status: active
+        - id: "c0000000-0000-4000-8000-00000000000b"
+          name: "e2e-graph-storage-tenant-b"
+          parent_id: "c0000000-0000-4000-8000-000000000000"
+          status: active
+
+  authn-resolver:
+    config:
+      vendor: "constructorfabric"
+
+  # One user per tenant. Subject A writes and reads the graph the positive
+  # tests exercise; subject B belongs to the other tenant and is the caller the
+  # isolation checks read with.
+  static-authn-plugin:
+    config:
+      vendor: "constructorfabric"
+      priority: 100
+      mode: static_tokens
+      tokens:
+        - token: "e2e-graph-storage-token-a"
+          identity:
+            subject_id: "c0000000-0000-4000-8000-0000000000a1"
+            subject_tenant_id: "c0000000-0000-4000-8000-00000000000a"
+            subject_type: "gts.cf.core.security.subject_user.v1~"
+            token_scopes: ["*"]
+        - token: "e2e-graph-storage-token-b"
+          identity:
+            subject_id: "c0000000-0000-4000-8000-0000000000b1"
+            subject_tenant_id: "c0000000-0000-4000-8000-00000000000b"
+            subject_type: "gts.cf.core.security.subject_user.v1~"
+            token_scopes: ["*"]
+
+  authz-resolver:
+    config:
+      vendor: "constructorfabric"
+
+  static-authz-plugin:
+    config:
+      vendor: "constructorfabric"
+      priority: 100
+
+  # Graph storage: PostgreSQL with pgvector, the deterministic fake embedding
+  # provider (no model artifact), as `make openapi GEAR=graph-storage` boots it.
+  graph-storage:
+    database:
+      server: "pg_graph"
+      dbname: "graph_storage"
+    config:
+      embedding_dimension: 384
+      embedding_provider: fake

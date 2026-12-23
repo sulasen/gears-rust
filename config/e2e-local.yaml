@@ -521,6 +521,17 @@ gears:
         transaction_mode: "immediate"
     config: {}
 
+  # Chat Engine keeps sessions/messages in its own SQLite file, like the other
+  # user-data gears. `transaction_mode: immediate` because the message tree
+  # walks (hard delete, variant insert) run SERIALIZABLE transactions.
+  chat-engine:
+    database:
+      server: "sqlite_users"
+      file: "chat_engine.db"
+      params:
+        transaction_mode: "immediate"
+    config: {}
+
   static-idp-plugin:
     config:
       vendor: "constructorfabric"

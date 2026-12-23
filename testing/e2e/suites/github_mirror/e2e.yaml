@@ -26,7 +26,9 @@ config_gears:
 # by an older build is missing columns the current entities read (a stale
 # `github_mirror.db` answers `/github-mirror/v1/sessions` with 500: "no such
 # column: gm_sync_sessions.telemetry_json"). Own an empty home under `target/`
-# so a focused run starts on this revision's schema.
+# so a focused run (`SUITE=`/`GEAR=`) starts on this revision's schema. These
+# keys only apply to a focused run; the unscoped `make e2e-local` gets the same
+# clean-home guarantee from `shared:` in config/e2e-launcher.yaml.
 env:
   APP__SERVER__HOME_DIR: "{root}/target/e2e-home-{suite_key}"
 clean_home: true

@@ -1,0 +1,48 @@
+suite: github-mirror
+# Shared-server suite (`launcher: e2e-launcher`): the github-mirror gear boots
+# beside the platform resolver chain on the SQLite-backed `make e2e-local`
+# server, which gives it its own `github_mirror.db` (config/e2e-local.yaml), so
+# the unscoped `make e2e-local` matrix collects this suite automatically and
+# `make e2e-local SUITE=github-mirror` runs it focused.
+#
+# The gear reads sync credentials from the credential store (its app feature
+# pulls `credstore` in), and its routes go through the platform's static
+# tenant/authentication/authorization plugins; the three static plugins also
+# arrive from the launcher's `base_features`.
+features:
+  - github-mirror
+  - credstore
+  - static-tenants
+  - static-authn
+  - static-authz
+launcher: e2e-launcher
+config_gears:
+  - github-mirror
+  # `github-mirror` enables `credstore` for named sync credentials; keep its
+  # config block when a focused run is pruned to this suite.
+  - credstore
+
+# The gear's migrations changed in place across revisions, so a data root left
+# by an older build is missing columns the current entities read (a stale
+# `github_mirror.db` answers `/github-mirror/v1/sessions` with 500: "no such
+# column: gm_sync_sessions.telemetry_json"). Own an empty home under `target/`
+# so a focused run starts on this revision's schema.
+env:
+  APP__SERVER__HOME_DIR: "{root}/target/e2e-home-{suite_key}"
+clean_home: true
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/github-mirror/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-github-mirror-fr-github-compat-api
+  - cpt-cf-github-mirror-fr-extended-api
+  - cpt-cf-github-mirror-fr-access-control
+  - cpt-cf-github-mirror-fr-multi-tenancy
+  - cpt-cf-github-mirror-interface-github-compat-rest
+  - cpt-cf-github-mirror-interface-extended-rest
+  status: assigned

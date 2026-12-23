@@ -290,6 +290,10 @@ shared:                              # used by `make e2e-local` with no SUITE=
   features_file: config/e2e-features.txt
   sidecars: [file-storage]
   launcher: e2e-launcher
+  env: { APP__SERVER__HOME_DIR: "{root}/target/e2e-home-shared" }  # a suite's own
+                                     #   env/clean_home only apply focused; the shared
+                                     #   run needs its own so it starts clean too
+  clean_home: true
 
 sidecars:                           # named build+env, referenced by name
   file-storage:

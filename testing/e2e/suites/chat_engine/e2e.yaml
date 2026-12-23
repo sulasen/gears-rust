@@ -1,0 +1,33 @@
+suite: chat-engine
+features:
+  - chat-engine
+  - static-tenants
+  - static-authn
+  - static-authz
+launcher: e2e-launcher
+env:
+  APP__SERVER__HOME_DIR: "{root}/target/e2e-home-{suite_key}"
+# Start from an empty SQLite file so sessions created by an earlier focused run
+# cannot leak into this one. Applies to a focused (`SUITE=`/`GEAR=`) run; the
+# unscoped `make e2e-local` starts its shared server on a clean home of its own
+# (`shared:` in config/e2e-launcher.yaml).
+clean_home: true
+config_gears:
+  - chat-engine
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/chat-engine/docs/PRD.md
+  dependencies: []
+  ids:
+  - cpt-cf-chat-engine-fr-create-session
+  - cpt-cf-chat-engine-fr-delete-session
+  - cpt-cf-chat-engine-fr-soft-delete-session
+  - cpt-cf-chat-engine-fr-hard-delete-session
+  - cpt-cf-chat-engine-nfr-authentication
+  - cpt-cf-chat-engine-nfr-data-persistence
+  - cpt-cf-chat-engine-nfr-data-integrity
+  status: assigned

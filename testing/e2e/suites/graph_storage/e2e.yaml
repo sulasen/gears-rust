@@ -1,0 +1,47 @@
+suite: graph-storage
+# Self-managed (`launcher: pytest`): graph storage is PostgreSQL-only — its
+# first migration runs `CREATE EXTENSION vector` — so the gear cannot boot on
+# the SQLite-backed `make e2e-local` server. The suite starts its own
+# `pgvector/pgvector` sidecar (the image `make openapi GEAR=graph-storage`
+# uses) and its own server; run it with `make e2e-local SUITE=graph-storage`.
+#
+# The platform gears the example server links unconditionally (api-gateway,
+# types-registry, tenant-resolver, authn/authz resolvers) are pulled in by the
+# binary; the three static plugins below supply the tenants, identities and
+# grants the routes need.
+features:
+  - graph-storage
+  - static-tenants
+  - static-authn
+  - static-authz
+launcher: pytest
+pytest_args:
+  - -vv
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/graph-storage/docs/PRD.md
+  dependencies:
+  - gears/system/types-registry/docs/PRD.md
+  ids:
+  - cpt-cf-graph-storage-fr-rest-api
+  - cpt-cf-graph-storage-fr-readiness
+  - cpt-cf-graph-storage-fr-type-registration
+  - cpt-cf-graph-storage-fr-type-catalog
+  - cpt-cf-graph-storage-fr-bulk-ingest
+  - cpt-cf-graph-storage-fr-stable-identity
+  - cpt-cf-graph-storage-fr-node-read
+  - cpt-cf-graph-storage-fr-audit-envelope
+  - cpt-cf-graph-storage-fr-soft-delete
+  - cpt-cf-graph-storage-fr-revision-signal
+  - cpt-cf-graph-storage-fr-tabular-projection
+  - cpt-cf-graph-storage-fr-lexical-search
+  - cpt-cf-graph-storage-fr-vector-search
+  - cpt-cf-graph-storage-fr-graph-traversal
+  - cpt-cf-graph-storage-fr-neighborhood-projection
+  - cpt-cf-graph-storage-fr-tenant-isolation
+  - cpt-cf-graph-storage-fr-access-control
+  status: assigned

@@ -1,0 +1,53 @@
+# Policy Engine — Policy Administration REST API.
+#
+# A focused suite: the shared `config/e2e-local.yaml` does not carry the
+# policy-engine gear, so this manifest adds its SQLite database and engine
+# configuration to a server of its own. The gear registers as an
+# `admission-control` engine plugin and serves the management REST API; the
+# core gears it depends on (types-registry, tenant-resolver, authz-resolver and
+# the static plugins) come from the launcher defaults.
+#
+# Gated by E2E_POLICY_ENGINE (the suite's conftest skips without it), so the
+# unscoped `make e2e-local` shared server — which does not boot the gear —
+# skips this suite instead of failing it.
+# Run via: make e2e-local SUITE=policy-engine
+suite: policy-engine
+features:
+  - policy-engine
+  - static-tenants
+  - static-authn
+  - static-authz
+launcher: e2e-launcher
+config_gears:
+  - policy-engine
+env:
+  E2E_POLICY_ENGINE: "1"
+  APP__SERVER__HOME_DIR: "{root}/target/e2e-home-{suite_key}"
+# The tests create bundles and assignments and leave them behind; start every
+# run on an empty database so listing and uniqueness are deterministic.
+clean_home: true
+config_overrides:
+  gears:
+    policy-engine:
+      database:
+        server: "sqlite_users"
+        file: "policy_engine.db"
+      config:
+        engine_plugin:
+          vendor: "constructorfabric"
+          priority: 100
+
+# Spec coverage link: repo-relative PRD paths under test (`under_test`) and
+# booted only as dependencies (`dependencies`), plus the cpt-* requirement IDs
+# checked (`ids`; empty = unassigned).
+requirements:
+  under_test:
+  - gears/system/policy-engine/docs/PRD.md
+  dependencies:
+  - gears/system/types-registry/docs/PRD.md
+  ids:
+  - cpt-cf-policy-engine-fr-lifecycle-states
+  - cpt-cf-policy-engine-fr-content-validation
+  - cpt-cf-policy-engine-fr-retry-safe-management
+  - cpt-cf-policy-engine-fr-publish-dry-run
+  status: assigned

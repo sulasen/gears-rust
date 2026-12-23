@@ -277,6 +277,25 @@ jobs:
           PYTEST_ADDOPTS: "--junitxml=${{ github.workspace }}/test-results/e2e/mini-chat.xml -o junit_suite_name=e2e-mini-chat"
         run: tools/scripts/with_rust_annotations.sh make e2e-local SUITE=mini-chat
 
+      # Self-managed suite (launcher: pytest): graph storage is PostgreSQL-only,
+      # so it starts its own server plus a pgvector container, which needs a
+      # reachable Docker daemon. Like mini-chat and usage-collector it is not
+      # covered by the plain `make e2e-local` step above.
+      - name: Run graph-storage E2E tests (PostgreSQL + pgvector container)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          PYTEST_ADDOPTS: "--junitxml=${{ github.workspace }}/test-results/e2e/graph-storage.xml -o junit_suite_name=e2e-graph-storage"
+        run: tools/scripts/with_rust_annotations.sh make e2e-local SUITE=graph-storage
+
+      # Focused suite: its e2e.yaml adds the policy-engine gear and the static
+      # authn/authz/tenant plugins to a server of its own and sets the env var
+      # the suite needs, so `make e2e-local` above skips it.
+      - name: Run policy-engine E2E tests (focused server)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          PYTEST_ADDOPTS: "--junitxml=${{ github.workspace }}/test-results/e2e/policy-engine.xml -o junit_suite_name=e2e-policy-engine"
+        run: tools/scripts/with_rust_annotations.sh make e2e-local SUITE=policy-engine
+
       # tr-authz is a PROFILE of the resource-group suite (not a standalone
       # suite), so `make e2e-local` does not run it — keep it as its own step.
       - name: Run RG + AuthZ E2E tests (tr-authz-plugin, AuthZ -> TR -> RG chain)

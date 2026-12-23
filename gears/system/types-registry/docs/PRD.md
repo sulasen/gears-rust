@@ -619,7 +619,7 @@ A client may disable caching and resolve on every use, or manage the validators 
 
 The system **MUST** support batches in which references resolve against submitted candidates before previously committed state. A batch may mix initial admissions and content revisions, each with its own precondition.
 
-Registration and deletion **MUST** always be asynchronous and return an operation. They **MUST** require an `Idempotency-Key` scoped to plane, owning tenant, and principal and bound to every behavior-affecting request field; an identical replay returns the stored operation, while conflicting reuse fails. Each candidate **MUST** declare nonexistence for creation or a positive caller-observed `resource_version` for update or deletion. A mismatch **MUST** fail that candidate without silently rebasing it.
+Registration and deletion **MUST** always be asynchronous and return an operation. They **MUST** require an `Idempotency-Key` scoped to plane, owning tenant, and principal and bound to every behavior-affecting request field; an identical replay returns the stored operation with `202 Accepted` while that operation is non-terminal and exactly `200 OK` once it is terminal — a terminal replay **MUST NOT** return `202` — while conflicting reuse fails. Each candidate **MUST** declare nonexistence for creation or a positive caller-observed `resource_version` for update or deletion. A mismatch **MUST** fail that candidate without silently rebasing it.
 
 A registration batch **MUST** be non-empty, contain at most 100 candidates, and use one plane and ownership/authorization scope. Every distinct identifier **MUST** be authorized independently.
 
